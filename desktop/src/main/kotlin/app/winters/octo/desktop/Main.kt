@@ -278,7 +278,7 @@ fun main(args: Array<String>) {
         var awtWindow by remember { mutableStateOf<java.awt.Window?>(null) }
         // Where the window last was at its own size, for the next run.
         var floating by remember { mutableStateOf(spot.copy(maximized = false)) }
-        fun maximizedNow() = frame?.isMaximized ?: (windowState.placement == WindowPlacement.Maximized)
+        fun maximizedNow() = frame?.maximized ?: (windowState.placement == WindowPlacement.Maximized)
         fun keepPlace() = settings.update { it.copy(window = floating.copy(maximized = maximizedNow())) }
         fun close() {
             keepPlace()
@@ -384,9 +384,9 @@ fun main(args: Array<String>) {
                 val drawn = withContext(Dispatchers.IO) { icons.get() }
                 if (drawn.isNotEmpty()) window.iconImages = drawn
             }
-            val own = remember { if (custom) Frame(window, windowState, windowsSnap = os == DesktopOs.Windows) else null }
+            val own = remember { if (custom) Frame(window, windowState) else null }
             if (own != null && os == DesktopOs.Windows) {
-                val maximized = own.isMaximized
+                val maximized = own.maximized
                 DisposableEffect(window, maximized) {
                     fun updateFrame() {
                         if (window.isDisplayable) setWindowsFrameMaximized(window, maximized)

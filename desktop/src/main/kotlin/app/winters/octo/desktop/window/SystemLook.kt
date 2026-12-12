@@ -21,18 +21,6 @@ internal fun setWindowsFrameMaximized(window: Window, maximized: Boolean) {
     applyWindowsFrame(window, cornerPreference, borderColor)
 }
 
-// Let Windows run the caption drag so it can offer Snap at the screen edges.
-internal fun startWindowsCaptionDrag(window: Window): Boolean = runCatching {
-    val handle = Native.getWindowPointer(window) ?: return false
-    val user32 = Native.load("user32", User32::class.java)
-    val point = IntArray(2)
-    if (!user32.GetCursorPos(point)) return false
-    val position = (point[0] and 0xffff) or (point[1] shl 16)
-    // Cancel the client mouse capture on the window's thread before moving it.
-    user32.PostMessageW(handle, WM_CANCELMODE, null, null) &&
-        user32.PostMessageW(handle, WM_NCLBUTTONDOWN, Pointer.createConstant(HTCAPTION), Pointer.createConstant(position))
-}.getOrDefault(false)
-
 private fun applyWindowsFrame(window: Window, cornerPreference: Int, borderColor: Int? = null) {
     runCatching {
         val dwm = Native.load("dwmapi", Dwm::class.java)
@@ -85,14 +73,8 @@ private const val WINDOWS_DARK_TITLE_BUILD = 19_041
 
 @Suppress("FunctionName")
 private interface User32 : Library {
-    fun GetCursorPos(point: IntArray): Boolean
-    fun PostMessageW(window: Pointer, message: Int, wParam: Pointer?, lParam: Pointer?): Boolean
     fun SetWindowPos(window: Pointer, after: Pointer?, x: Int, y: Int, width: Int, height: Int, flags: Int): Boolean
 }
-
-private const val WM_CANCELMODE = 0x001f
-private const val WM_NCLBUTTONDOWN = 0x00a1
-private const val HTCAPTION = 2
 
 private const val SWP_NOSIZE = 0x0001
 private const val SWP_NOMOVE = 0x0002
