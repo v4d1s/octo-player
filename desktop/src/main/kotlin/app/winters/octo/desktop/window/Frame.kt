@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -107,7 +108,7 @@ fun fillsScreen(window: Window): Boolean {
 // without the system's frame covers the taskbar when the system maximizes
 // it, so here it fills the screen's usable part instead.
 @Stable
-class Frame(private val window: Window, private val state: WindowState) {
+class Frame(private val window: Window, private val state: WindowState, private val windowsSnap: Boolean = false) {
     var maximized by mutableStateOf(false)
         private set
 
@@ -127,13 +128,16 @@ class Frame(private val window: Window, private val state: WindowState) {
         window.addWindowListener(object : WindowAdapter() {
             override fun windowActivated(e: WindowEvent?) = refitLater()
         })
-        window.addPropertyChangeListener("graphicsConfiguration") { refitLater() }
+        window.addPropertyChangeListener("graphicsConfiguration") {
+            if (windowsSnap) EventQueue.invokeLater(::keepWindowsMaximizedInWorkArea)
+            refitLater()
+        }
     }
 
-    fun toggleMaximized() = if (maximized) restore() else maximize()
+    fun toggleMaximized() = if (isMaximized) restore() else maximize()
 
     fun maximize() {
-        if (maximized) return
+        if (isMaximized) return
         restoreTo = window.bounds
         fill(usableArea())
         maximized = true
@@ -147,6 +151,10 @@ class Frame(private val window: Window, private val state: WindowState) {
     // Back to the size and place it had, or onto the screen it is on now
     // when most of that place is on no screen any more.
     fun restore() {
+        if (systemMaximized) {
+            state.placement = WindowPlacement.Floating
+            return
+        }
         if (!maximized) return
         restoreTo?.let { before ->
             val min = window.minimumSize
@@ -182,6 +190,17 @@ class Frame(private val window: Window, private val state: WindowState) {
         return Rectangle(bounds.x + insets.left, bounds.y + insets.top, bounds.width - insets.left - insets.right, bounds.height - insets.top - insets.bottom)
     }
 
+    private fun keepWindowsMaximizedInWorkArea() {
+        (window as java.awt.Frame).maximizedBounds = usableArea()
+    }
+
+    fun startSystemDrag(): Boolean {
+        if (!windowsSnap) return false
+        if (maximized && startDrag() == null) return false
+        keepWindowsMaximizedInWorkArea()
+        return startWindowsCaptionDrag(window)
+    }
+
     // Moves the window with the pointer, from where a drag started. A drag
     // on a filled window first brings it back to its size under the pointer.
     fun dragBy(startPointer: java.awt.Point, startWindow: java.awt.Point) {
@@ -212,8 +231,8 @@ class Frame(private val window: Window, private val state: WindowState) {
 
     val bounds: Rectangle get() = window.bounds
 
-    // Whether the system says it is maximized, for a window with the system frame.
-    val systemMaximized: Boolean get() = state.placement == WindowPlacement.Maximized
+    val isMaximized: Boolean get() = maximized || systemMaximized
+    private val systemMaximized: Boolean get() = windowsSnap && state.placement == WindowPlacement.Maximized
 }
 
 // A window's bounds once an edge or corner has moved by `mx`/`my`: `dx`/`dy`
@@ -274,7 +293,14 @@ fun Modifier.dragsWindow(frame: Frame): Modifier = pointerInput(frame) {
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
             if (!change.pressed) break
             if (change.positionChange() != androidx.compose.ui.geometry.Offset.Zero) {
-                if (start == null) start = frame.startDrag()
+                if (start == null) {
+                    if (event.buttons.isPrimaryPressed && frame.startSystemDrag()) {
+                        change.consume()
+                        lastDown = 0L
+                        break
+                    }
+                    start = frame.startDrag()
+                }
                 start?.let { frame.dragBy(it.first, it.second) }
                 change.consume()
             }
@@ -287,7 +313,7 @@ fun Modifier.dragsWindow(frame: Frame): Modifier = pointerInput(frame) {
 @Composable
 fun RowScope.WindowButtons(frame: Frame, onClose: () -> Unit, ink: Color? = null) {
     WindowButton(OctoIcons.Minimize, "Minimize", ink = ink) { frame.minimize() }
-    WindowButton(if (frame.maximized) OctoIcons.Restore else OctoIcons.Maximize, if (frame.maximized) "Restore" else "Maximize", ink = ink) { frame.toggleMaximized() }
+    WindowButton(if (frame.isMaximized) OctoIcons.Restore else OctoIcons.Maximize, if (frame.isMaximized) "Restore" else "Maximize", ink = ink) { frame.toggleMaximized() }
     WindowButton(OctoIcons.Close, "Close", danger = true, ink = ink, onClick = onClose)
 }
 
@@ -336,7 +362,7 @@ private fun WindowButton(
 // Invisible strips along the window's edges and corners that resize it.
 @Composable
 fun BoxScope.ResizeEdges(frame: Frame, thickness: Dp = 5.dp) {
-    if (frame.maximized) return
+    if (frame.isMaximized) return
     val corner = thickness * 3
     @Composable
     fun edge(modifier: Modifier, dx: Int, dy: Int, cursor: Int) {
