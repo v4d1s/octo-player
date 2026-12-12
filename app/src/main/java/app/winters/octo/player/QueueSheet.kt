@@ -62,6 +62,9 @@ import androidx.navigation3.runtime.NavKey
 import app.winters.octo.ui.common.SongTitle
 import app.winters.octo.design.GlassPopup
 import app.winters.octo.design.GlassSheet
+import app.winters.octo.design.PopupPager
+import app.winters.octo.design.rememberPopupPages
+import app.winters.octo.ui.menu.SongArtistPickerPage
 import app.winters.octo.design.GlazeInset
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
@@ -120,6 +123,7 @@ fun QueueSheets(
     // The song whose menu is open, kept after closing so it can slide away.
     var menuOpen by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<QueueMenuFor?>(null) }
+    val menuPages = rememberPopupPages(QueueMenuPage.Actions)
     var saving by remember { mutableStateOf(false) }
     // Closing the name form puts the keyboard away with it.
     val focus = LocalFocusManager.current
@@ -151,6 +155,7 @@ fun QueueSheets(
                 play = model::playAt,
                 menu = { entry, place ->
                     menuFor = QueueMenuFor(entry, place)
+                    menuPages.reset(QueueMenuPage.Actions)
                     menuOpen = true
                 },
                 clear = model::clearQueue,
@@ -169,17 +174,29 @@ fun QueueSheets(
         onDismiss = { menuOpen = false },
         backdrop = backdrop,
         title = "Song in the queue",
+        onBack = menuPages::back,
     ) {
         val shown = menuFor ?: return@GlassPopup
-        QueueRowMenu(
-            shown, model,
-            onOpen = { route ->
-                menuOpen = false
-                onDismiss()
-                onOpen(route)
-            },
-            onDone = { menuOpen = false },
-        )
+        val openPage: (NavKey) -> Unit = { route ->
+            menuOpen = false
+            onDismiss()
+            onOpen(route)
+        }
+        PopupPager(menuPages) { page, _ ->
+            when (page) {
+                QueueMenuPage.Actions -> QueueRowMenu(
+                    shown, model, onOpen = openPage,
+                    onArtists = { menuPages.open(QueueMenuPage.Artists) },
+                    onDone = { menuOpen = false },
+                )
+                QueueMenuPage.Artists -> SongArtistPickerPage(
+                    shown.entry.trackId,
+                    active = menuOpen && menuPages.current == QueueMenuPage.Artists,
+                    onBack = { menuPages.back() },
+                    onOpen = openPage,
+                )
+            }
+        }
     }
     GlassPopup(
         visible = saving,
@@ -199,6 +216,8 @@ fun QueueSheets(
 enum class QueuePlace { Played, Current, Upcoming }
 
 class QueueMenuFor(val entry: QueueEntry, val place: QueuePlace)
+
+private enum class QueueMenuPage { Actions, Artists }
 
 // The queue past the songs the player holds: the songs before them read so
 // far (`head`) and after them (`tail`), how many come after them in all and
@@ -531,7 +550,7 @@ private fun queueMore(upcoming: Boolean, played: Boolean, current: Boolean, acti
 // A song's menu from the queue: play it next, take it out, or stop the
 // music once it has played. The song that is on can only be the last one.
 @Composable
-private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (NavKey) -> Unit, onDone: () -> Unit) {
+private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (NavKey) -> Unit, onArtists: () -> Unit, onDone: () -> Unit) {
     val entry = shown.entry
     val links by remember(entry.trackId) { model.onlineSongLinks(entry.trackId) }.collectAsStateWithLifecycle(null)
     val online = links?.takeIf { it.trackId == entry.trackId }
@@ -558,8 +577,8 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (N
         online?.album?.let { route ->
             GlassMenuAction(OctoIcons.Album, "Go to album", onClick = { onOpen(route) })
         }
-        online?.artist?.let { route ->
-            GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = { onOpen(route) })
+        if (online?.artist != null) {
+            GlassMenuAction(OctoIcons.Artist, "Go to artist", opensPage = true, onClick = onArtists)
         }
         if (shown.place != QueuePlace.Current) {
             GlassMenuSeparator()
