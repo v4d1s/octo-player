@@ -58,7 +58,6 @@ import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.SelectionBarHost
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.nav.AlbumRoute
-import app.winters.octo.ui.nav.ArtistRoute
 import app.winters.octo.ui.nav.SoundRoute
 import app.winters.octo.ui.output.OutputList
 import app.winters.octo.ui.output.OutputsViewModel
@@ -167,6 +166,13 @@ fun SongMenuHost(
                     PlaylistPickerPage(listOf(trackId), onBack = back, onDone = state::close, vm = sheets, start = recent.firstOrNull())
                 }
                 SongPage.Rate -> RatePage(song, vm, onBack = back)
+                SongPage.Artists -> SongArtistPickerPage(
+                    trackId,
+                    active = open && state.pages.current == SongPage.Artists,
+                    onBack = back,
+                    onOpen = { route -> state.close(); onOpen(route) },
+                    vm = vm,
+                )
                 SongPage.Share -> shareId?.let { id ->
                     val request = remember(id, song.title) { ShareRequest(listOf(id), song.title) }
                     ShareLinkPage(request, onBack = back, onDone = state::close)
@@ -216,6 +222,8 @@ private fun SongActionsPage(
     // A playlist the listener may only listen to, or for a song found online
     // an upkeep list that refuses it, is never the quick add.
     val find = isFind(trackId)
+    val links by remember(trackId) { vm.onlineSongLinks(trackId) }.collectAsStateWithLifecycle(null)
+    val online = links?.takeIf { it.trackId == trackId }
     val last = recent.firstOrNull()?.let { id -> playlists.firstOrNull { it.id == id && it.takesSongs && !(find && it.refusesFinds) } }
     val context = state.lastContext
     val isLiked by remember(trackId) { vm.liked(trackId) }.collectAsStateWithLifecycle(false)
@@ -252,6 +260,8 @@ private fun SongActionsPage(
         playlistAdds = vm.playlistAdds,
         discoveryRadio = radio && discoveryRadioAvailable,
         fixSong = fixRequest != null,
+        onlineAlbum = online?.album != null,
+        onlineArtist = online?.artist != null,
     )
     // A family member whose songs are saved rather than added.
     val saves = vm.family.outside.addLabel != null
@@ -361,11 +371,11 @@ private fun SongActionsPage(
                 )
                 SongAction.GoToAlbum -> GlassMenuAction(OctoIcons.Album, "Go to album", onClick = {
                     state.close()
-                    onOpen(AlbumRoute(song.albumId))
+                    val route: NavKey? = if (find) online?.album else AlbumRoute(song.albumId)
+                    route?.let(onOpen)
                 })
-                SongAction.GoToArtist -> GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
-                    state.close()
-                    onOpen(ArtistRoute(song.artistId))
+                SongAction.GoToArtist -> GlassMenuAction(OctoIcons.Artist, "Go to artist", opensPage = true, onClick = {
+                    state.pages.open(SongPage.Artists)
                 })
                 SongAction.SetAsSound -> GlassMenuAction(OctoIcons.Ringtone, "Set as ringtone", onClick = {
                     state.close()
@@ -426,6 +436,30 @@ private fun CastAction(onClick: () -> Unit, outputs: OutputsViewModel = hiltView
 private fun CastPage(onBack: () -> Unit, onDone: () -> Unit) {
     GlassMenuPage(header = { GlassMenuBack("Play on", onBack) }) {
         OutputList(onDone = onDone)
+    }
+}
+
+@Composable
+internal fun SongArtistPickerPage(
+    trackId: String,
+    active: Boolean,
+    onBack: () -> Unit,
+    onOpen: (NavKey) -> Unit,
+    vm: SongMenuViewModel = hiltViewModel(),
+) {
+    val artists by produceState<List<SongArtistChoice>?>(null, trackId) { value = vm.artistChoices(trackId) }
+    val choices = artists
+    LaunchedEffect(choices, active) {
+        if (active) choices?.singleOrNull()?.let { onOpen(it.route) }
+    }
+    GlassMenuPage(header = { GlassMenuBack("Go to artist", onBack) }) {
+        when {
+            choices == null -> GlassMenuAction(OctoIcons.Artist, "Loading artists…", enabled = false, onClick = {})
+            choices.isEmpty() -> GlassMenuAction(OctoIcons.Artist, "No artist page available", enabled = false, onClick = {})
+            else -> choices.forEach { artist ->
+                GlassMenuAction(OctoIcons.Artist, artist.name, onClick = { if (active) onOpen(artist.route) })
+            }
+        }
     }
 }
 
