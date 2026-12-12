@@ -48,6 +48,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.Space
 import app.winters.octo.subsonic.Album
 import app.winters.octo.subsonic.Artist
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.subsonic.Playlist
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicException
@@ -124,6 +125,17 @@ fun ColumnScope.SongMenu(
     if (songs.isEmpty()) return
     val one = songs.singleOrNull()
     val artists = one?.linkedArtists().orEmpty()
+    val connection = remember { app.connection }
+    val artistLookup = connection?.takeIf {
+        it === app.connection && one != null && artists.size < 2 && !isOpenedFile(one.id) &&
+            (outside || one.isExternal)
+    }
+    val canOpenArtist = artists.isNotEmpty() || artistLookup != null
+    val opensArtistMenu = artists.size > 1 || artistLookup != null
+    val openArtist: (ArtistRef) -> Unit = { artist ->
+        if (connection === app.connection) app.navigator.go(Page.Artist(artist.id, artist.name))
+        close()
+    }
     val inPlaylist = place as? SongPlace.Playlist
     when (page) {
         MenuPage.Main -> {
@@ -175,7 +187,7 @@ fun ColumnScope.SongMenu(
                 canEditTags = adminManage,
                 canFixCover = adminManage,
                 canMoveToTrash = adminManage,
-                canOpenOutsideArtist = artists.isNotEmpty(),
+                canOpenOutsideArtist = canOpenArtist,
             ).forEachIndexed { index, group ->
                 if (index > 0) MenuSeparator()
                 group.forEach { action ->
@@ -244,13 +256,12 @@ fun ColumnScope.SongMenu(
                         )
                         SongAction.GoToAlbum -> MenuRow(label, { one?.albumId?.let { app.navigator.go(Page.Album(it)) }; close() }, OctoIcons.Album, enabled = !one?.albumId.isNullOrEmpty())
                         SongAction.GoToArtist -> MenuRow(label, {
-                            if (artists.size > 1) {
+                            if (opensArtistMenu) {
                                 page = MenuPage.Artists
                             } else {
-                                artists.singleOrNull()?.let { app.navigator.go(Page.Artist(it.id, it.name)) }
-                                close()
+                                artists.singleOrNull()?.let(openArtist)
                             }
-                        }, OctoIcons.Artist, enabled = artists.isNotEmpty(), more = artists.size > 1)
+                        }, OctoIcons.Artist, enabled = canOpenArtist, more = opensArtistMenu)
                         SongAction.ShowInFolder -> MenuRow(label, { one?.parent?.let { app.navigator.go(Page.Folder(it, "", focus = one.id)) }; close() }, OctoIcons.Folder)
                         SongAction.Details -> MenuRow(label, { app.showInfo(one); close() }, OctoIcons.Info)
                         SongAction.FixSong -> MenuRow(label, {
@@ -303,8 +314,30 @@ fun ColumnScope.SongMenu(
         MenuPage.Move -> if (inPlaylist != null) MoveMenu(app, inPlaylist, close) { page = MenuPage.Main }
         MenuPage.Artists -> {
             MenuBack("Go to artist") { page = MenuPage.Main }
-            artists.forEach { artist ->
-                MenuRow(artist.name, { app.navigator.go(Page.Artist(artist.id, artist.name)); close() }, OctoIcons.Artist)
+            var choices by remember(one?.id, artistLookup, artists) {
+                mutableStateOf(artists.takeIf { artistLookup == null })
+            }
+            LaunchedEffect(one?.id, artistLookup, artists) {
+                if (one != null && artistLookup != null) {
+                    val loaded = try {
+                        artistLookup.client.song(one.id).linkedArtists()
+                    } catch (_: SubsonicException) {
+                        emptyList()
+                    }
+                    if (artistLookup === app.connection) {
+                        val available = loaded.ifEmpty { artists }
+                        choices = available
+                        available.singleOrNull()?.let(openArtist)
+                    }
+                }
+            }
+            val available = choices
+            when {
+                available == null -> MenuRow("Loading artists…", {}, OctoIcons.Artist, enabled = false)
+                available.isEmpty() -> MenuRow("No artist page available", {}, OctoIcons.Artist, enabled = false)
+                else -> available.forEach { artist ->
+                    MenuRow(artist.name, { openArtist(artist) }, OctoIcons.Artist)
+                }
             }
         }
     }
