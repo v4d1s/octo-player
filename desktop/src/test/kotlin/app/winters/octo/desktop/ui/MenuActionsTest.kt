@@ -32,6 +32,13 @@ class MenuActionsTest {
     }
 
     @Test
+    fun oneOutsideSongCanOpenItsCreditedArtists() {
+        val actions = songMenuActions(1, SongPlace.Library, outside = true, canOpenOutsideArtist = true).flatten()
+        assertEquals(listOf(SongAction.GoToArtist), actions.filter { it == SongAction.GoToArtist || it == SongAction.GoToAlbum })
+        assertEquals(false, SongAction.GoToArtist in songMenuActions(2, SongPlace.Library, outside = true, canOpenOutsideArtist = true).flatten())
+    }
+
+    @Test
     fun severalSongsHaveNoRadioDetailsOrGoTo() {
         assertEquals(
             listOf(

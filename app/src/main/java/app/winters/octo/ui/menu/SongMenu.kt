@@ -1,5 +1,7 @@
 package app.winters.octo.ui.menu
 
+import androidx.navigation3.runtime.NavKey
+
 import app.winters.octo.family.FamilyHub
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,9 +11,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.winters.octo.catalog.CatalogDao
 import app.winters.octo.catalog.OnlineDao
+import app.winters.octo.catalog.SourceDao
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.catalog.isFind
+import app.winters.octo.catalog.linkedArtists
+import app.winters.octo.catalog.searchKey
+import app.winters.octo.catalog.songDetails
 import app.winters.octo.data.LibraryFiles
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
@@ -20,12 +26,15 @@ import app.winters.octo.design.PopupPages
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.asTrack
+import app.winters.octo.discovery.serverArtistIdOf
 import app.winters.octo.listening.TotalsFailed
 import app.winters.octo.offline.DownloadEntity
 import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.offline.OfflineDownloads
 import app.winters.octo.output.OutputChoice
 import app.winters.octo.playback.FindMap
+import app.winters.octo.ui.nav.ArtistRoute
+import app.winters.octo.ui.nav.OnlineArtistRoute
 import app.winters.octo.ui.nav.songLinks
 import app.winters.octo.playback.LibraryRadio
 import app.winters.octo.playback.LikeStore
@@ -46,6 +55,7 @@ import app.winters.octo.ui.common.SelectionBarState
 import app.winters.octo.ui.common.SongSelection
 import app.winters.octo.subsonic.FamilyMe
 import app.winters.octo.subsonic.STREAM_VERSIONS_EXTENSION
+import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.ui.upgrade.UpgradeAsk
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
@@ -84,7 +94,9 @@ interface QuickSongActions {
 
 // The pages of a song's menu: its actions first, and what some of them open
 // in its place, each with a way back. `Cast` is the list of places to play.
-enum class SongPage { Actions, AddToPlaylist, AddToLastPlaylist, Rate, Share, Info, DeleteFromDisk, Cast }
+enum class SongPage { Actions, AddToPlaylist, AddToLastPlaylist, Rate, Share, Info, DeleteFromDisk, Cast, Artists }
+
+internal data class SongArtistChoice(val name: String, val route: NavKey)
 
 // Which song the menu is open for, if any. Any song on any screen can
 // open it: a long press on a row, or the more button in the player. It also
@@ -372,6 +384,7 @@ class SongMenuViewModel @Inject constructor(
     // Finds a start plays before their rows are written.
     private val finds: FindMap,
     private val sessions: SessionRepository,
+    private val sources: SourceDao,
 ) : ViewModel() {
     val discoveryRadioAvailable: StateFlow<Boolean> = combine(playerSettings.prefs, sessions.state) { prefs, state ->
         !prefs.libraryOnly && state is SessionState.SignedIn
@@ -472,6 +485,42 @@ class SongMenuViewModel @Inject constructor(
         if (isFind(id)) online.songFlow(id).map { (it ?: finds[id])?.asTrack() } else catalog.trackFlow(id)
 
     internal fun onlineSongLinks(id: String) = online.songLinks(id, finds, sessions)
+
+    internal suspend fun artistChoices(trackId: String): List<SongArtistChoice> {
+        val song = track(trackId).first() ?: return emptyList()
+        val find = isFind(trackId)
+        val primary = song.artistId.takeIf(String::isNotBlank)?.let { SongArtistChoice(song.artist, ArtistRoute(it)) }
+        val session = (sessions.state.value as? SessionState.SignedIn)?.session
+        val row = if (find) (online.song(song.id) ?: finds[song.id])?.takeIf { it.sourceId == session?.sourceId } else null
+        val copies = if (find) emptyList() else sources.copies(song.id)
+        val nativeId = row?.nativeId ?: copies.filter { it.sourceId == session?.sourceId }.minOfOrNull { it.nativeId }
+        if (session != null && !nativeId.isNullOrBlank()) {
+            val sent = try {
+                session.client.song(nativeId)
+            } catch (_: SubsonicException) {
+                null
+            }
+            if (session !== (sessions.state.value as? SessionState.SignedIn)?.session) return listOfNotNull(primary)
+            val artists = sent?.linkedArtists().orEmpty()
+            if (artists.isNotEmpty() && (find || artists.size > 1 || primary == null)) {
+                val primaryId = serverArtistIdOf(song.artistId, session.sourceId) ?: sent?.artistId
+                return artists.map { artist ->
+                    val route = primary?.route?.takeIf { artist.id == primaryId } ?: OnlineArtistRoute(artist.id)
+                    SongArtistChoice(artist.name, route)
+                }
+            }
+        }
+        if (find) return listOfNotNull(row?.let { found ->
+            found.artistId?.takeIf(String::isNotBlank)?.let { SongArtistChoice(found.artist, OnlineArtistRoute(it)) }
+        })
+
+        val keys = songDetails(copies).artists.map(::searchKey).distinct()
+        if (keys.size < 2) return listOfNotNull(primary)
+        val byKey = catalog.artistsWithKeys(keys).groupBy { it.searchKey }
+        val local = keys.mapNotNull { byKey[it]?.singleOrNull() }
+            .map { SongArtistChoice(it.name, ArtistRoute(it.id)) }
+        return if (local.size > 1 || primary == null) local else listOf(primary)
+    }
 
     fun toggleLike(id: String) = likes.toggle(id)
     fun rate(id: String, rating: Int) = ratings.rate(id, rating)
