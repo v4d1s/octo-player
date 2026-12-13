@@ -58,6 +58,7 @@ import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.SelectionBarHost
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.nav.AlbumRoute
+import app.winters.octo.ui.nav.ArtistRoute
 import app.winters.octo.ui.nav.SoundRoute
 import app.winters.octo.ui.output.OutputList
 import app.winters.octo.ui.output.OutputsViewModel
@@ -166,13 +167,6 @@ fun SongMenuHost(
                     PlaylistPickerPage(listOf(trackId), onBack = back, onDone = state::close, vm = sheets, start = recent.firstOrNull())
                 }
                 SongPage.Rate -> RatePage(song, vm, onBack = back)
-                SongPage.Artists -> SongArtistPickerPage(
-                    trackId,
-                    active = open && state.pages.current == SongPage.Artists,
-                    onBack = back,
-                    onOpen = { route -> state.close(); onOpen(route) },
-                    vm = vm,
-                )
                 SongPage.Share -> shareId?.let { id ->
                     val request = remember(id, song.title) { ShareRequest(listOf(id), song.title) }
                     ShareLinkPage(request, onBack = back, onDone = state::close)
@@ -374,8 +368,10 @@ private fun SongActionsPage(
                     val route: NavKey? = if (find) online?.album else AlbumRoute(song.albumId)
                     route?.let(onOpen)
                 })
-                SongAction.GoToArtist -> GlassMenuAction(OctoIcons.Artist, "Go to artist", opensPage = true, onClick = {
-                    state.pages.open(SongPage.Artists)
+                SongAction.GoToArtist -> GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
+                    state.close()
+                    val route: NavKey? = if (find) online?.artist else ArtistRoute(song.artistId)
+                    route?.let(onOpen)
                 })
                 SongAction.SetAsSound -> GlassMenuAction(OctoIcons.Ringtone, "Set as ringtone", onClick = {
                     state.close()
@@ -436,30 +432,6 @@ private fun CastAction(onClick: () -> Unit, outputs: OutputsViewModel = hiltView
 private fun CastPage(onBack: () -> Unit, onDone: () -> Unit) {
     GlassMenuPage(header = { GlassMenuBack("Play on", onBack) }) {
         OutputList(onDone = onDone)
-    }
-}
-
-@Composable
-internal fun SongArtistPickerPage(
-    trackId: String,
-    active: Boolean,
-    onBack: () -> Unit,
-    onOpen: (NavKey) -> Unit,
-    vm: SongMenuViewModel = hiltViewModel(),
-) {
-    val artists by produceState<List<SongArtistChoice>?>(null, trackId) { value = vm.artistChoices(trackId) }
-    val choices = artists
-    LaunchedEffect(choices, active) {
-        if (active) choices?.singleOrNull()?.let { onOpen(it.route) }
-    }
-    GlassMenuPage(header = { GlassMenuBack("Go to artist", onBack) }) {
-        when {
-            choices == null -> GlassMenuAction(OctoIcons.Artist, "Loading artists…", enabled = false, onClick = {})
-            choices.isEmpty() -> GlassMenuAction(OctoIcons.Artist, "No artist page available", enabled = false, onClick = {})
-            else -> choices.forEach { artist ->
-                GlassMenuAction(OctoIcons.Artist, artist.name, onClick = { if (active) onOpen(artist.route) })
-            }
-        }
     }
 }
 
