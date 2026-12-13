@@ -88,7 +88,6 @@ fun songMenuActions(
     canEditTags: Boolean = false,
     canFixCover: Boolean = false,
     canMoveToTrash: Boolean = false,
-    canOpenOutsideArtist: Boolean = false,
 ): List<List<SongAction>> {
     val one = count == 1
     val toPlaylists = !outside || outsideToPlaylists
@@ -119,11 +118,7 @@ fun songMenuActions(
             SongAction.KeepOffline.takeIf { canKeep && !outside },
             SongAction.FindFlac.takeIf { canUpgrade && !outside },
         ),
-        if (one) listOfNotNull(
-            SongAction.GoToAlbum.takeIf { !outside },
-            SongAction.GoToArtist.takeIf { !outside || canOpenOutsideArtist },
-            SongAction.ShowInFolder.takeIf { !outside && inFolder },
-        ) else emptyList(),
+        if (one && !outside) listOfNotNull(SongAction.GoToAlbum, SongAction.GoToArtist, SongAction.ShowInFolder.takeIf { inFolder }) else emptyList(),
         listOfNotNull(
             SongAction.Details.takeIf { one },
             SongAction.FixSong.takeIf { one && canFix },
