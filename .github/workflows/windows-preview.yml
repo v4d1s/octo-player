@@ -1,0 +1,66 @@
+name: Windows preview
+
+on:
+  push:
+    branches: [ci/windows-preview]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            audio-engine
+            desktop/system-shim -> ../build/system-shim
+
+      - name: Build number
+        shell: bash
+        run: echo "OCTO_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+
+      - name: Tests
+        id: tests
+        continue-on-error: true
+        timeout-minutes: 60
+        run: .\gradlew.bat :desktop:test --no-daemon
+
+      - name: Build portable ZIP
+        shell: bash
+        run: ./gradlew :desktop:packagePortableZip -PoctoBuild="$OCTO_BUILD" --no-daemon
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-preview-portable
+          path: desktop/build/compose/binaries/main/zip/*.zip
+          if-no-files-found: error
+
+      - name: Upload test reports
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-preview-test-reports
+          path: |
+            desktop/build/reports/tests/test/
+            desktop/build/test-results/test/
+
+      - name: Report test failure
+        if: ${{ !cancelled() && steps.tests.outcome == 'failure' }}
+        run: |
+          Write-Output '::error::Desktop tests failed. See the windows-preview-test-reports artifact.'
+          exit 1
