@@ -1,5 +1,8 @@
 package app.winters.octo.server
 
+import app.winters.octo.catalog.artistCredits
+import app.winters.octo.catalog.creditsFor
+import app.winters.octo.catalog.readCredits
 import app.winters.octo.catalog.SourceAlbumEntity
 import app.winters.octo.catalog.SourceArtistEntity
 import app.winters.octo.catalog.SourceTrackEntity
@@ -108,6 +111,7 @@ class ServerCatalogTest {
             starredAt = 1_790_150_400_000,
             // A server that sends one genre still gives the list of genres.
             genres = "Electro",
+            artistCredits = song.artistCredits(),
         )
         assertEquals(listOf(expected), catalog.tracks)
     }
@@ -138,8 +142,19 @@ class ServerCatalogTest {
     )
 
     @Test
+    fun aMergedSongUsesOneActiveServersFullestCredit() {
+        val row = buildServerCatalog(source, Library(listOf(rich), listOf(richAlbum), artists)).tracks.single()
+        val single = buildServerCatalog(source, Library(listOf(song), listOf(album), artists)).tracks.single()
+        val copies = listOf(single, row, single.copy(sourceId = "server:other"))
+        assertEquals(rich.artists, copies.creditsFor(source))
+        assertEquals(single.artistCredits.readCredits(), copies.creditsFor("server:other"))
+        assertEquals(emptyList<ArtistRef>(), copies.creditsFor("server:gone"))
+    }
+
+    @Test
     fun theOpenSubsonicDetailsAreKept() {
         val row = buildServerCatalog(source, Library(listOf(rich), listOf(richAlbum), artists)).tracks.single()
+        assertEquals(rich.artists, row.artistCredits.readCredits())
         assertEquals("Disco", row.genre)
         assertEquals("Disco\nFunk", row.genres)
         assertEquals("Kavinsky\nAngèle", row.artists)

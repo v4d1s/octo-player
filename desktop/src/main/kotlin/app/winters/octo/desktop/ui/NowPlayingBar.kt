@@ -235,7 +235,7 @@ private fun SongZone(app: AppState, song: Song?) {
                         },
                     )
                 }
-                LinkText(song.displayArtist ?: song.artist.orEmpty(), song.artistId) { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
+                SongArtistLink(app, song)
             }
         }
         // A song found online can't be a favorite; its "+" adds it to the

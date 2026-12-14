@@ -1,5 +1,7 @@
 package app.winters.octo.player
 
+import androidx.navigation3.runtime.NavKey
+import app.winters.octo.ui.menu.songArtistAction
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
@@ -204,7 +206,7 @@ import kotlin.math.abs
 fun AnimatedVisibilityScope.PlayerOverlay(
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (NavKey) -> Unit,
     onOpenAlbum: (String) -> Unit,
     backdrop: HazeState = rememberHazeState(),
     onCovers: (Boolean) -> Unit = {},
@@ -406,6 +408,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
             model,
             now.shuffle,
             visible = showQueue,
+            onOpenArtist = onOpenArtist,
             onDismiss = { showQueue = false },
             backdrop = backdrop,
             onOpenRadioMix = { showRadioMix = true },
@@ -454,7 +457,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
     model: PlayerViewModel,
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (NavKey) -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
@@ -768,7 +771,7 @@ private fun AnimatedVisibilityScope.Controls(
     model: PlayerViewModel,
     lyricsOpen: Boolean,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (NavKey) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
@@ -807,7 +810,7 @@ private fun AnimatedVisibilityScope.UprightPlayer(
     header: @Composable () -> Unit,
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (NavKey) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
@@ -895,7 +898,7 @@ private fun AnimatedVisibilityScope.risesIn(): Modifier {
 // kept the same height whether it has one or not (and for a station), so
 // the player's blocks keep their places from song to song.
 @Composable
-private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Unit, onOpenArtist: (String) -> Unit, scrolls: Boolean = true) {
+private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Unit, onOpenArtist: (NavKey) -> Unit, scrolls: Boolean = true) {
     Column(Modifier.fillMaxWidth()) {
         val live = now.live
         val liveModel: LivePlayerViewModel? = if (live != null) hiltViewModel() else null
@@ -1155,13 +1158,14 @@ private const val ArtistLineAlpha = 0.72f
 // either line too long fades out at its end. The name also carries Close
 // player for a screen reader.
 @Composable
-private fun TitleBlock(now: NowPlaying, calm: Boolean, onOpenArtist: (String) -> Unit, onClose: () -> Unit) {
+private fun TitleBlock(now: NowPlaying, calm: Boolean, onOpenArtist: (NavKey) -> Unit, onClose: () -> Unit) {
     AnimatedContent(
         targetState = now,
         contentKey = { it.trackId },
         transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
         label = "song title",
     ) { song ->
+        val openArtist = songArtistAction(song.trackId, onOpen = onOpenArtist)
         Column(Modifier.fillMaxWidth()) {
             // A long title scrolls; the "E" stays put after it.
             SongTitle(
@@ -1183,13 +1187,12 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, onOpenArtist: (String) ->
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
-                // A song found online has no artist in the library to open.
                 modifier = Modifier.raised(ArtistRaise).fadingMarquee(song.trackId, scroll = false).clickable(
-                    enabled = !song.artistId.isNullOrEmpty(),
+                    enabled = song.starting == null && openArtist != null,
                     interactionSource = null,
                     indication = null,
                     role = Role.Button,
-                ) { song.artistId?.takeIf { it.isNotEmpty() }?.let(onOpenArtist) },
+                ) { openArtist?.invoke() },
             )
         }
     }

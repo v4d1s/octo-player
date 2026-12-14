@@ -1,5 +1,7 @@
 package app.winters.octo.desktop.ui
 
+import app.winters.octo.catalog.linkedArtists
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.ui.family.offersRemoveOn
 import app.winters.octo.desktop.removeFromMyLibrary
 import app.winters.octo.design.LocalPopups
@@ -101,13 +103,39 @@ import app.winters.octo.ui.upgrade.findHigherQualityQuestion
 import app.winters.octo.versions.StreamVersionWords
 import kotlinx.coroutines.launch
 
-private enum class MenuPage { Main, Playlists, Rate, Move }
+private enum class MenuPage { Main, Playlists, Rate, Move, Artists }
+
+internal fun List<ArtistRef>.canOpenArtist(): Boolean = size > 1 || singleOrNull()?.id?.isNotBlank() == true
+
+internal fun AppState.openSongArtist(artists: List<ArtistRef>) {
+    val connection = this.connection
+    fun open(artist: ArtistRef) {
+        if (artist.id.isBlank() || connection !== this.connection) return
+        fullPlayer = false
+        navigator.go(Page.Artist(artist.id, artist.name))
+    }
+    if (artists.size == 1) {
+        open(artists.single())
+    } else if (artists.isNotEmpty()) {
+        popups.showCentred(width = FrameSize.Menu) { close ->
+            MenuTitle("Go to artist")
+            ArtistRows(artists) { open(it); close() }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ArtistRows(artists: List<ArtistRef>, open: (ArtistRef) -> Unit) {
+    artists.forEach { artist ->
+        MenuRow(artist.name, { open(artist) }, OctoIcons.Artist, enabled = artist.id.isNotBlank())
+    }
+}
 
 // The menu for songs: one, or everything picked in a table. Its rows and
 // groups come from songMenuActions; `place` says where it was opened, for
 // taking the songs out of a playlist or the queue. Songs found online
 // (`outside`) are not in the library, so they have no favourite heart (on
-// Octo a star would fetch them), no rating and no album or artist to open.
+// Octo a star would fetch them), no rating and no library album to open.
 // `extra` is a first group of the place's own rows (the queue's moves).
 @Composable
 fun ColumnScope.SongMenu(
@@ -123,6 +151,12 @@ fun ColumnScope.SongMenu(
     var start by remember { mutableStateOf<Playlist?>(null) }
     if (songs.isEmpty()) return
     val one = songs.singleOrNull()
+    val artists = one?.linkedArtists().orEmpty()
+    val connection = remember { app.connection }
+    val openArtist: (ArtistRef) -> Unit = {
+        if (connection === app.connection) app.navigator.go(Page.Artist(it.id, it.name))
+        close()
+    }
     val inPlaylist = place as? SongPlace.Playlist
     when (page) {
         MenuPage.Main -> {
@@ -155,6 +189,7 @@ fun ColumnScope.SongMenu(
                 songs.size,
                 place,
                 outside,
+                canOpenArtist = artists.canOpenArtist(),
                 ownsPlaylist = access?.remove == true,
                 movesInPlaylist = access?.reorder == true,
                 lastPlaylist = last != null,
@@ -243,7 +278,9 @@ fun ColumnScope.SongMenu(
                             detail = if (songs.size > 1) "${upgradable.size}" else null,
                         )
                         SongAction.GoToAlbum -> MenuRow(label, { one?.albumId?.let { app.navigator.go(Page.Album(it)) }; close() }, OctoIcons.Album, enabled = !one?.albumId.isNullOrEmpty())
-                        SongAction.GoToArtist -> MenuRow(label, { one?.artistId?.let { app.navigator.go(Page.Artist(it, one.artist.orEmpty())) }; close() }, OctoIcons.Artist, enabled = !one?.artistId.isNullOrEmpty())
+                        SongAction.GoToArtist -> MenuRow(label, {
+                            if (artists.size > 1) page = MenuPage.Artists else artists.singleOrNull()?.let(openArtist)
+                        }, OctoIcons.Artist, more = artists.size > 1)
                         SongAction.ShowInFolder -> MenuRow(label, { one?.parent?.let { app.navigator.go(Page.Folder(it, "", focus = one.id)) }; close() }, OctoIcons.Folder)
                         SongAction.Details -> MenuRow(label, { app.showInfo(one); close() }, OctoIcons.Info)
                         SongAction.FixSong -> MenuRow(label, {
@@ -287,6 +324,10 @@ fun ColumnScope.SongMenu(
                     }
                 }
             }
+        }
+        MenuPage.Artists -> {
+            MenuBack("Go to artist") { page = MenuPage.Main }
+            ArtistRows(artists, openArtist)
         }
         MenuPage.Playlists -> PlaylistChooser(app, { songs }, close, start = start, forFind = app.playlistSongs && songs.any { it.isExternal }) {
             start = null

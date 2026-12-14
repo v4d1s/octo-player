@@ -11,6 +11,15 @@ import org.junit.Test
 
 // What each menu offers, group by group, in the words shown.
 class MenuActionsTest {
+    @Test
+    fun outsideArtistLinksBelongToOneSongOnly() {
+        val one = songMenuActions(1, SongPlace.Library, outside = true, canOpenArtist = true).flatten()
+        assertTrue(SongAction.GoToArtist in one)
+        assertFalse(SongAction.GoToAlbum in one)
+        assertFalse(SongAction.GoToArtist in songMenuActions(2, SongPlace.Library, outside = true, canOpenArtist = true).flatten())
+        assertFalse(SongAction.GoToArtist in songMenuActions(1, SongPlace.Library, canOpenArtist = false).flatten())
+    }
+
     private fun labels(count: Int, place: SongPlace = SongPlace.Library, outside: Boolean = false, owns: Boolean = false, starred: Boolean = false, last: String? = null) =
         songMenuActions(count, place, outside, owns, lastPlaylist = last != null).map { group -> group.map { songActionLabel(it, starred, last) } }
 

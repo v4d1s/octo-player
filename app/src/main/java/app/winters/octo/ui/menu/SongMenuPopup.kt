@@ -58,7 +58,6 @@ import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.SelectionBarHost
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.nav.AlbumRoute
-import app.winters.octo.ui.nav.ArtistRoute
 import app.winters.octo.ui.nav.SoundRoute
 import app.winters.octo.ui.output.OutputList
 import app.winters.octo.ui.output.OutputsViewModel
@@ -238,12 +237,14 @@ private fun SongActionsPage(
     val byHand = keptRow?.reasons?.contains(Reasons.MANUAL) == true
     val place = menuPlace(context, song.albumId, song.artistId)
     val phone = song.onPhone && !isFind(trackId)
+    val openArtist = songArtistAction(trackId, context.artistId, vm, onOpen)
     val actions = songActions(
         isFind(trackId),
         radio,
         share = shareId != null,
         offline = !song.onPhone || keptRow != null,
         place = place,
+        canOpenArtist = openArtist != null,
         phone = phone,
         lastPlaylist = last != null,
         upgrade = upgradable.isNotEmpty(),
@@ -372,7 +373,7 @@ private fun SongActionsPage(
                 })
                 SongAction.GoToArtist -> GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
                     state.close()
-                    onOpen(ArtistRoute(song.artistId))
+                    openArtist?.invoke()
                 })
                 SongAction.SetAsSound -> GlassMenuAction(OctoIcons.Ringtone, "Set as ringtone", onClick = {
                     state.close()
