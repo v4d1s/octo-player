@@ -1,6 +1,5 @@
 package app.winters.octo.server
 
-import app.winters.octo.catalog.artistCredits
 import app.winters.octo.catalog.ArtworkRef
 import app.winters.octo.catalog.SourceAlbumEntity
 import app.winters.octo.catalog.SourceArtistEntity
@@ -204,7 +203,6 @@ internal fun serverTrackRow(
         // The album's first-edition year, which cannot be after this one's.
         originalYear = albumYear?.original?.takeIf { year == null || it <= year },
         genres = joinLines(genres),
-        artistCredits = song.artistCredits(),
         artists = joinLines(song.artists.map { it.name.trim() }.filter(String::isNotEmpty)),
         composer = song.displayComposer.orBlankNull(),
         bpm = song.bpm.positive(),

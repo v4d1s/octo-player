@@ -1,6 +1,5 @@
 package app.winters.octo.playlists
 
-import app.winters.octo.catalog.artistCredits
 import androidx.room.withTransaction
 import app.winters.octo.catalog.CatalogDatabase
 import app.winters.octo.catalog.FreeSpace
@@ -155,7 +154,6 @@ internal class PlaylistReads(
         lengthMs = knownLengthMs(song),
         album = song.album.orEmpty(),
         albumId = song.albumId?.takeIf(String::isNotEmpty),
-        artistCredits = song.artistCredits(),
         artistId = song.artistId?.takeIf(String::isNotEmpty),
         coverId = song.coverArt?.takeIf(String::isNotEmpty),
         mimeType = mimeTypeOf(song),
@@ -375,7 +373,6 @@ internal class PlaylistReads(
         album = album,
         albumId = albumId,
         artistId = artistId,
-        artistCredits = artistCredits,
         durationMs = lengthMs,
         coverId = coverId,
         mimeType = mimeType,

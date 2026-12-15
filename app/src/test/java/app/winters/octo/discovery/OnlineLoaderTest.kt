@@ -1,7 +1,5 @@
 package app.winters.octo.discovery
 
-import app.winters.octo.catalog.readCredits
-import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.catalog.findId
 import app.winters.octo.discovery.today.todayResolve
@@ -34,8 +32,7 @@ import app.winters.octo.discovery.today.albumHighlight as todayHighlight
 @RunWith(RobolectricTestRunner::class)
 class OnlineLoaderTest {
     private val db = openTestCatalog()
-    private val listing = songs().toMutableMap()
-    private val server = ListServer(listing)
+    private val server = ListServer(songs())
 
     @After
     fun close() {
@@ -71,23 +68,6 @@ class OnlineLoaderTest {
         val r = Random(7)
         val ids = server.songs.keys.toList()
         return List(n) { ids[r.nextInt(ids.size)] }
-    }
-
-    @Test
-    fun aServerListKeepsTheArtistsOfAnOutsideSong() = timed(60) {
-        listing["duet"] = Song(
-            "duet", title = "Duet", artist = "A, B", artistId = "band", isExternal = true,
-            artists = listOf(ArtistRef("a", "A"), ArtistRef("b", "B")),
-        )
-        server.lists["L"] = listOf("duet")
-        val reads = db.serverReads(server)
-        runBlocking {
-            reads.read(ServerListKind.List, "L", WorkOwners.marked("vm:1"))
-            val row = db.onlineDao().song("find:duet")!!
-            assertEquals(server.songs.getValue("duet").artists, row.artistCredits.readCredits())
-            assertEquals("", row.asTrack().artistId)
-            assertEquals(0, server.calls.count { it == "getSong" })
-        }
     }
 
     @Test

@@ -423,7 +423,6 @@ fun QueueList(app: AppState, modifier: Modifier = Modifier.fillMaxSize(), inPane
                         val key = entry.key.toString()
                         val row = @Composable { handle: Modifier, lifted: Boolean ->
                             QueueRow(
-                                app,
                                 entry,
                                 item.kind,
                                 picked = key in selection.picked,
@@ -522,7 +521,6 @@ private val FocusLine = Space.Xxs / 2
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun QueueRow(
-    app: AppState,
     entry: QueueEntry,
     kind: SectionKind,
     picked: Boolean,
@@ -597,7 +595,7 @@ private fun QueueRow(
                 val artist = song.displayArtist ?: song.artist.orEmpty()
                 val suggested = song.octoSuggestedBy?.trim()?.takeIf(String::isNotEmpty)
                 val meta = if (suggested != null) listOfNotNull(artist.takeIf(String::isNotEmpty), "Suggested by $suggested").joinToString(" · ") else artist
-                SongArtistLink(app, song, meta, queue = true)
+                CutTxt(meta, DesktopType.meta, OctoColors.TextMuted)
             }
             if (hovered && !playing) {
                 CompositionLocalProvider(LocalTabStops provides false) {

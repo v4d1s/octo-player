@@ -1,6 +1,5 @@
 package app.winters.octo.discovery
 
-import app.winters.octo.catalog.artistCredits
 import app.winters.octo.catalog.OnlineSongEntity
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.findId
@@ -58,7 +57,6 @@ fun Song.toFind(sourceId: String, now: Long) = OnlineSongEntity(
     artist = artist.orEmpty(),
     album = album.orEmpty(),
     albumId = albumId?.takeIf(String::isNotEmpty),
-    artistCredits = artistCredits(),
     artistId = artistId?.takeIf(String::isNotEmpty),
     durationMs = knownLengthMs(this),
     coverId = coverArt?.takeIf(String::isNotEmpty),

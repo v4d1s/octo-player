@@ -1,8 +1,5 @@
 package app.winters.octo.ui.menu
 
-import app.winters.octo.subsonic.ArtistRef
-import app.winters.octo.ui.nav.ArtistRoute
-import app.winters.octo.ui.nav.OnlineArtistRoute
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.output.DeviceShape
@@ -37,22 +34,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SongActionsTest {
-    @Test
-    fun linksUseOnlyExactIdsOnTheCurrentServer() {
-        val credits = listOf(ArtistRef("a", "Same"), ArtistRef("b", "Same"), ArtistRef(name = "Guest"))
-        val choices = artistChoices(credits, "server:h", setOf("server:h:a", "server:other:b"))
-        assertEquals(listOf(ArtistRoute("server:h:a"), OnlineArtistRoute("b"), null), choices.map { it.route })
-        assertEquals("Guest", choices.last().name)
-    }
-
-    @Test
-    fun artistLinksAreAvailableOnlineAndOnTheFirstArtistsPage() {
-        assertTrue(GoToArtist in songActions(find = true, radio = false, canOpenArtist = true))
-        assertFalse(GoToArtist in songActions(find = true, radio = false))
-        val page = MenuPlace(onArtistPage = true)
-        assertTrue(GoToArtist in songActions(find = false, radio = false, place = page, canOpenArtist = true))
-    }
-
     @Test
     fun aLibrarySongOffersFindInFlacWhenTheServerCan() {
         assertEquals(

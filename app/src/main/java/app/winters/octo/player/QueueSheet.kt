@@ -1,7 +1,5 @@
 package app.winters.octo.player
 
-import androidx.navigation3.runtime.NavKey
-import app.winters.octo.ui.menu.songArtistAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -114,7 +112,6 @@ fun QueueSheets(
     shuffle: Boolean,
     visible: Boolean,
     onDismiss: () -> Unit,
-    onOpenArtist: (NavKey) -> Unit,
     backdrop: HazeState,
     onOpenRadioMix: () -> Unit = {},
 ) {
@@ -172,10 +169,7 @@ fun QueueSheets(
         title = "Song in the queue",
     ) {
         val shown = menuFor ?: return@GlassPopup
-        QueueRowMenu(shown, model, onOpenArtist = {
-            onDismiss()
-            onOpenArtist(it)
-        }, onDone = { menuOpen = false })
+        QueueRowMenu(shown, model, onDone = { menuOpen = false })
     }
     GlassPopup(
         visible = saving,
@@ -527,9 +521,8 @@ private fun queueMore(upcoming: Boolean, played: Boolean, current: Boolean, acti
 // A song's menu from the queue: play it next, take it out, or stop the
 // music once it has played. The song that is on can only be the last one.
 @Composable
-private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpenArtist: (NavKey) -> Unit, onDone: () -> Unit) {
+private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onDone: () -> Unit) {
     val entry = shown.entry
-    val openArtist = songArtistAction(entry.trackId, onOpen = onOpenArtist)
     GlassMenuPage(
         header = {
             GlassMenuHeader(entry.title, entry.artist) {
@@ -542,12 +535,6 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpenArti
             GlassMenuAction(OctoIcons.PlayNext, "Play next", onClick = {
                 model.playNextInQueue(entry)
                 onDone()
-            })
-        }
-        if (openArtist != null) {
-            GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
-                onDone()
-                openArtist()
             })
         }
         if (shown.place != QueuePlace.Played) {
