@@ -5,7 +5,14 @@ import app.winters.octo.subsonic.Song
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-internal fun Song.artistCredits(): String = linkedArtists().let { if (it.isEmpty()) "" else Json.encodeToString(it) }
+// A find already keeps the song's artist. A library copy keeps the album's id instead.
+internal fun Song.artistCredits(storedId: String? = artistId, storedName: String = artist.orEmpty()): String {
+    val credits = linkedArtists()
+    if (credits.isEmpty()) return ""
+    val only = credits.singleOrNull()
+    if (only != null && only.id.isNotBlank() && only.id == storedId && only.name == storedName) return ""
+    return Json.encodeToString(credits)
+}
 
 internal fun String.readCredits(): List<ArtistRef> = if (isEmpty()) emptyList() else Json.decodeFromString(this)
 

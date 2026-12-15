@@ -111,7 +111,6 @@ class ServerCatalogTest {
             starredAt = 1_790_150_400_000,
             // A server that sends one genre still gives the list of genres.
             genres = "Electro",
-            artistCredits = song.artistCredits(),
         )
         assertEquals(listOf(expected), catalog.tracks)
     }
@@ -142,12 +141,33 @@ class ServerCatalogTest {
     )
 
     @Test
+    fun onlyCreditsTheRowCannotReproduceNeedStorage() {
+        val plain = song.copy(displayArtist = null)
+        val primary = ArtistRef("ar1", "Kavinsky")
+        fun stored(track: Song) = buildServerCatalog(source, Library(listOf(track), listOf(album), artists))
+            .tracks.single().artistCredits
+
+        assertEquals("", plain.artistCredits())
+        assertEquals("", stored(plain))
+        assertEquals("", stored(plain.copy(artists = listOf(primary))))
+        assertEquals(listOf(primary), stored(song.copy(artists = listOf(primary))).readCredits())
+        val guest = ArtistRef("ar2", "Guest")
+        val solo = plain.copy(artistId = guest.id, artist = guest.name)
+        assertEquals("", solo.artistCredits())
+        assertEquals(listOf(guest), stored(solo).readCredits())
+        val unlinked = ArtistRef(name = "Guest")
+        assertEquals(listOf(unlinked), stored(plain.copy(artists = listOf(unlinked))).readCredits())
+        assertEquals(listOf(guest, primary), stored(plain.copy(artists = listOf(guest, primary))).readCredits())
+    }
+
+    @Test
     fun aMergedSongUsesOneActiveServersFullestCredit() {
         val row = buildServerCatalog(source, Library(listOf(rich), listOf(richAlbum), artists)).tracks.single()
         val single = buildServerCatalog(source, Library(listOf(song), listOf(album), artists)).tracks.single()
-        val copies = listOf(single, row, single.copy(sourceId = "server:other"))
+        val other = rich.copy(artists = rich.artists.reversed())
+        val copies = listOf(single, row, row.copy(sourceId = "server:other", artistCredits = other.artistCredits()))
         assertEquals(rich.artists, copies.creditsFor(source))
-        assertEquals(single.artistCredits.readCredits(), copies.creditsFor("server:other"))
+        assertEquals(rich.artists.reversed(), copies.creditsFor("server:other"))
         assertEquals(emptyList<ArtistRef>(), copies.creditsFor("server:gone"))
     }
 
