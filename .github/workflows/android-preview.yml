@@ -32,7 +32,7 @@ jobs:
 
       - name: Tests
         id: tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :shared:core:allTests :app:testDebugUnitTest --continue --no-daemon
 
       - name: Upload test reports
         if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
@@ -42,3 +42,5 @@ jobs:
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
+            shared/core/build/reports/tests/
+            shared/core/build/test-results/
