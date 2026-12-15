@@ -75,12 +75,12 @@ class SignInSitesTest {
         fun row(title: String) = rows.single { "title = $title," in it }
         val address = row("SignInWords.SERVER_ADDRESS")
         assertTrue(address.contains("imeAction = if (vm.joining && vm.invite == null && !showsName) ImeAction.Done else ImeAction.Next"))
-        assertTrue(address.contains("leading = { SchemeButton("))
+        assertTrue(address.contains("after = { SchemeButton("))
         assertTrue(address.contains("focus = addressFocus"))
         assertTrue(row("SignInWords.SERVER_NAME").contains("imeAction = if (vm.joining && vm.invite == null) ImeAction.Done else ImeAction.Next"))
         assertTrue(row("SignInWords.HOME_ADDRESS").contains("imeAction = if (vm.headers.isEmpty()) ImeAction.Done else ImeAction.Next"))
         assertTrue(code(screen).contains("valueImeAction = if (index == vm.headers.lastIndex) ImeAction.Done else ImeAction.Next"))
-        assertEquals(listOf(address), rows.filter { "leading =" in it })
+        assertEquals(listOf(address), rows.filter { "after =" in it })
         assertEquals(listOf(address), rows.filter { "focus =" in it })
         for (submits in rows.filter { "onSubmit =" in it }) assertTrue(submits, submits.contains("imeAction = ImeAction.Done"))
         assertTrue(rows.single { "value = vm.password," in it }.contains("onSubmit = vm::submit"))
@@ -232,7 +232,7 @@ class SignInSitesTest {
         assertTrue(all.contains("error = refused.gateway?.let { GatewayWords.failure(it, refused.loginSent) } ?: refused.message met(attempt, refused.gateway)"))
         assertTrue(all.contains("error = joined.gateway?.let { GatewayWords.failure(it, joined.loginSent) } ?: joined.message met(attempt, joined.gateway)"))
         assertEquals(2, Regex(Regex.escape("error = failed.userMessage() met(attempt, gatewayOf(failed))")).findAll(all).count())
-        assertTrue(all.contains("LegacyRetry.None -> error = failed.userMessage() } met(request.address, gatewayOf(failed))"))
+        assertTrue(all.contains("LegacyRetry.None -> error = wordsAfterSearch(failed.userMessage(), missedWords) } met(request.address, gatewayOf(failed))"))
     }
 
     // Red when the form state stops carrying the callout both ways, the

@@ -244,6 +244,34 @@ fun JoinedRow(
     }
 }
 
+// How the address travels, at the end of the address's own line: https or
+// http in quiet ink, with the two carets of something that changes when
+// pressed. `press` is how the app takes the press, over more room than the
+// word itself; without `changes` it only says which.
+@Composable
+fun SchemeWord(word: String, carets: Painter, changes: Boolean, press: Modifier) {
+    Row(
+        Modifier
+            .reaching(SchemeReach, SchemeReach)
+            .then(press)
+            .reaching(-SchemeReach, -SchemeReach)
+            .padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(word, style = HorizonType.value.copy(color = OctoColors.TextSecondary), maxLines = 1)
+        if (changes) Image(carets, contentDescription = null, colorFilter = ColorFilter.tint(OctoColors.TextMuted), modifier = Modifier.padding(start = 3.dp).size(13.dp))
+    }
+}
+
+private val SchemeReach = 10.dp
+
+// Drawn `up` past its top and `down` past its bottom while it keeps its
+// place; the same two negated, further in, put what it holds back in line.
+private fun Modifier.reaching(up: Dp, down: Dp): Modifier = layout { measurable, constraints ->
+    val placed = measurable.measure(constraints)
+    layout(placed.width, (placed.height - up.roundToPx() - down.roundToPx()).coerceAtLeast(0)) { placed.place(0, -up.roundToPx()) }
+}
+
 // Drawn into the room above it by `by`, taking that much less of its own.
 private fun Modifier.drawnUp(by: Dp): Modifier = layout { measurable, constraints ->
     val placed = measurable.measure(constraints)

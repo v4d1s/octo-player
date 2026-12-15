@@ -1,6 +1,8 @@
 package app.winters.octo.connection
 
+import app.winters.octo.subsonic.AddressSearch
 import app.winters.octo.subsonic.AuthMode
+import app.winters.octo.subsonic.namedAddress
 
 // What brought someone to the sign-in page: signing in with nothing filled
 // in; with a server filled in, or to a kept one again; an invite; a sign-in
@@ -86,7 +88,7 @@ object SignInWords {
     }
 
     fun methodHelper(mode: AuthMode, takesApiKeys: Boolean?): String = when (mode) {
-        AuthMode.Token -> "Works with most servers. Your password goes as a one-time token."
+        AuthMode.Token -> "Works with most servers. Your password is scrambled before it's sent."
         AuthMode.LegacyPassword -> "Only for older servers that reject the normal sign-in."
         AuthMode.ApiKey -> if (takesApiKeys == true) "Your server gives out API keys." else "For servers that give out API keys."
     }
@@ -111,6 +113,43 @@ object SignInWords {
     const val GONE = "That server isn't in your list any more."
 
     fun alreadyKept(name: String): String = "$name is already in your list with that address and username."
+
+    // A search for the server that found none: over https and http where the
+    // address names a port, on the usual ports too where it names none, and
+    // never over http for a server that used https before.
+    fun nowhere(address: String): String =
+        "No music server answered at $address, over https or http. Check the address, and that you're on the right network."
+
+    fun nowhereOnPorts(address: String): String =
+        "No music server answered at $address, or on its ports 5274 and 4533. Check the address, and that you're on the right network."
+
+    fun usedHttps(address: String): String =
+        "$address used https before and doesn't answer that way now, so Octo didn't try it without encryption. Check that the server is running."
+
+    // Null where the plain words say it as well.
+    fun missed(search: AddressSearch): String? {
+        val address = namedAddress(search.otherwise)
+        return when {
+            search.usedHttps -> usedHttps(address)
+            !search.triesPlain -> null
+            search.triesUsualPorts -> nowhereOnPorts(address)
+            else -> nowhere(address)
+        }
+    }
+
+    // The question before plain http is used where the person has to agree:
+    // across the internet, and at home once they picked https.
+    const val PLAIN_TITLE = "Connect without encryption?"
+    const val PLAIN_CONFIRM = "Use http"
+
+    fun plainDetail(address: String, home: Boolean, mode: AuthMode): String = "$address answers over http, not https. " + when {
+        home -> "That's fine on your home network."
+        mode == AuthMode.LegacyPassword -> "Your password would travel as it is, and anyone on the way could read it."
+        mode == AuthMode.ApiKey -> "Your API key would travel as it is, and anyone on the way could read it."
+        else -> "Your password is scrambled, but anyone on the way could still sign in as you."
+    }
+
+    fun plainRefused(address: String): String = "Not connected. $address only answers without encryption."
 
     // A server that cannot check a token, and one that needs the password
     // itself where it would cross the internet unencrypted.

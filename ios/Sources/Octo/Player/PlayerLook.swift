@@ -93,15 +93,12 @@ final class WashCover: @unchecked Sendable {
     }
 
     static func picture(_ pixels: [UInt32], _ side: Int) -> CGImage? {
-        var bytes = [UInt8](repeating: 255, count: side * side * 4)
-        for (i, p) in pixels.enumerated() {
-            bytes[i * 4] = UInt8((p >> 16) & 0xFF)
-            bytes[i * 4 + 1] = UInt8((p >> 8) & 0xFF)
-            bytes[i * 4 + 2] = UInt8(p & 0xFF)
-        }
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        guard pixels.count == side * side else { return nil }
+        let data: Data = pixels.withUnsafeBytes { Data($0) }
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
-                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info,
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }
@@ -165,11 +162,12 @@ final class WashArtwork {
         return cover
     }
 
-    /// Releases cached wash covers on a memory warning.
+    /// Releases cached wash covers on a memory warning without lazily compiling GPU shaders.
     func clearMemory() {
         cache.removeAll()
         order.removeAll()
         last = nil
+        WashGPU.clearCacheIfLoaded()
     }
 
     /// Cropped to its middle square and brought to 512, then contrast and saturation through a

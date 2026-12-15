@@ -30,7 +30,10 @@ struct AlbumView: View {
     @State private var coverShown = false
     /// The album on the server in use that most of the page's songs come from.
     @State private var serverAlbum: String?
-    @Environment(\.shellAwake) private var awake
+    @Environment(\.tabWake) private var tabWake
+    @Environment(\.shellAwake) private var fallbackAwake
+
+    private var awake: Bool { tabWake?.awake ?? fallbackAwake }
 
     /// The songs the page lists: the whole album with its finds, unless only the library's are
     /// wanted.
@@ -64,7 +67,7 @@ struct AlbumView: View {
         }
         .barClearance()
         .inlineTitle(shown?.title ?? online?.name ?? album.name)
-        .pageArtwork(.album(album), shown.flatMap { coverId(of: $0.artwork) } ?? album.coverArt)
+        .pageArtwork(.album(album), shown.flatMap { coverRef(of: $0.artwork) } ?? album.coverArt)
         .backStopsPicking()
         .selectableSongs(state.pickables(listed), tracks: listed)
         .libraryRefreshable {}
@@ -318,20 +321,27 @@ struct AlbumView: View {
     }
 }
 
-/// The artists' top songs read for marking albums' main songs, by server, user and artist, for as
-/// long as the app runs.
+/// The artists' top songs read for marking albums' main songs, by server, user and artist,
+/// bounded so long sessions never accumulate entries indefinitely.
 @MainActor
-private enum TopSongsKept {
-    static var byKey: [String: [TopSongRef]] = [:]
+enum TopSongsKept {
+    static var byKey = CappedMap<String, [TopSongRef]>(capacity: 200)
+
+    static func clear() {
+        byKey.removeAll()
+    }
 }
 
 /// An album the library does not hold, as the server lists it.
 private struct OnlineAlbum: View {
     let album: Album
     @Environment(Player.self) private var player
-    @Environment(\.shellAwake) private var awake
+    @Environment(\.tabWake) private var tabWake
+    @Environment(\.shellAwake) private var fallbackAwake
     @State private var animated = AnimatedArtStore.shared
     @State private var coverShown = false
+
+    private var awake: Bool { tabWake?.awake ?? fallbackAwake }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -386,7 +396,12 @@ struct ArtistView: View {
     @State private var albumsOrder: ListOrder?
     /// Their releases outside the library, and the server that listed them.
     @State private var outside: OutsideShelves?
+    /// The server's latest answer, which `outside` comes to without moving what is on screen.
+    @State private var latest: OutsideAnswer?
+    @State private var round = 0
+    @State private var sights = AlbumSights<ReleaseGroup>()
     @State private var width: CGFloat = 390
+    @State private var screenBottom: CGFloat = 852
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
 
@@ -399,14 +414,17 @@ struct ArtistView: View {
                 if !top.isEmpty { topSection }
                 shelves
                 outsideShelves
-                if let biography { aboutSection(biography) }
-                if !similar.isEmpty { similarSection }
+                if let biography { aboutSection(biography).notesReached(screenBottom: screenBottom) { sights.noteAfter("about", $0, join: joinAlbums) } }
+                if !similar.isEmpty { similarSection.notesReached(screenBottom: screenBottom) { sights.noteAfter("similar", $0, join: joinAlbums) } }
                 Color.clear.frame(height: 20)
             }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height } action: { _, now in sights.noteScrolls(now) }
             .topOnNewOrder(albumsOrder) { proxy.scrollTo("albums", anchor: .top) }
         }
         .barClearance()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { screenBottom = $0 }
+        .background { albumsFollow }
         .inlineTitle(artist?.name ?? name)
         .pageArtwork(.artist(id: id, name: name), artist.flatMap { coverId(of: $0.artwork) })
         .libraryRefreshable { await askAgain() }
@@ -437,13 +455,14 @@ struct ArtistView: View {
     private func askAgain() async {
         guard let artist else { return }
         extrasSource.forget(artist.id)
-        await readExtras()
+        await readExtras(pulled: true)
     }
 
     /// Top songs, the biography and similar artists, from the server, and beside them their releases outside
     /// the library, which the server answers more slowly. A missing answer keeps the shelves shown.
-    private func readExtras() async {
+    private func readExtras(pulled: Bool = false) async {
         guard let artist else { return }
+        if outside == nil, let kept = extrasSource.keptOutside(artist) { outside = kept.shown }
         async let shelves = extrasSource.outsideFor(artist)
         if var extras = await extrasSource.forArtist(artist) {
             if AppSettings.shared.player.libraryOnly(session.outsideMusic) { extras = extras.inLibraryOnly() }
@@ -460,7 +479,36 @@ struct ArtistView: View {
             }
             similar = people
         }
-        outside = outsideShown(current: outside, answer: await shelves, server: extrasSource.currentServer)
+        take(await shelves, pulled: pulled)
+    }
+
+    private func take(_ answer: OutsideAnswer?, pulled: Bool) {
+        let server = extrasSource.currentServer
+        let growing = !pulled && outside?.server == server && answer?.server == server
+        latest = answer
+        round += 1
+        let same = sameAlbums(outside?.shelves ?? [], answer?.shelves ?? [], id: \.id)
+        if growing, !same { joinAlbums() } else { outside = outsideShown(current: outside, answer: answer?.shown, server: server) }
+    }
+
+    private func joinAlbums() {
+        guard let latest, let outside, latest.server == outside.server else { return }
+        sights.waiting = !sameAlbums(outside.shelves, latest.shelves, id: \.id)
+        guard sights.waiting else { return }
+        let joined = joinShelves(shown: outside.shelves, fresh: latest.shelves, seen: sights.seen(outside.shelves.map(\.group)),
+                                 id: \.id, name: \.title)
+        if !sameAlbums(joined, outside.shelves, id: \.id) { self.outside = (latest.server, joined) }
+    }
+
+    private var albumsFollow: some View {
+        let shows = !AppSettings.shared.player.libraryOnly(session.outsideMusic)
+        return AlbumsFollow(answer: latest, round: round, moreComing: { shows && $0.moreComing }, ask: {
+            guard let artist, let latest else { return nil }
+            return await extrasSource.outsideFor(artist, after: latest)
+        }, show: {
+            latest = $0
+            joinAlbums()
+        })
     }
 
     private var header: some View {
@@ -562,8 +610,8 @@ struct ArtistView: View {
             AppSettings.shared.player.libraryOnly(session.outsideMusic) ? [] : (outside?.shelves ?? [])
         let count: Int = max(1, Int((width - 40 + 14) / (150 + 14)))
         let cell: CGFloat = (width - 40 - 14 * CGFloat(count - 1)) / CGFloat(count)
-        ForEach(shown.indices, id: \.self) { index in
-            outsideShelf(shown[index].group, shown[index].items, count: count, cell: cell)
+        ForEach(shown, id: \.group) { shelf in
+            outsideShelf(shelf.group, shelf.items, count: count, cell: cell)
         }
     }
 
@@ -575,6 +623,7 @@ struct ArtistView: View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
             ForEach(items) { album in OnlineAlbumCard(album: album, width: cell) }
         }
+        .notesAlbums(cards: items.count, columns: count, screenBottom: screenBottom) { sights.note(group, $0, join: joinAlbums) }
         .padding(.horizontal, 20)
     }
 

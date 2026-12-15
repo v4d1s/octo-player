@@ -68,9 +68,14 @@ final class ServerTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
                     seconds: TimeInterval? = nil) throws -> URLSession {
         let identity = try certificate.map { try Self.identity($0.data, password: $0.password) }
         let configuration = URLSessionConfiguration.ephemeral.namingOcto(Session.appVersion)
-        configuration.waitsForConnectivity = false
+        let tailscale = ServerAddress.isTailscale(main) || home.map(ServerAddress.isTailscale) == true
+        configuration.waitsForConnectivity = tailscale
         configuration.timeoutIntervalForRequest = seconds ?? 30
-        if let seconds { configuration.timeoutIntervalForResource = seconds }
+        if tailscale {
+            configuration.timeoutIntervalForResource = min(seconds ?? 15, 15)
+        } else if let seconds {
+            configuration.timeoutIntervalForResource = seconds
+        }
         // Cookies are kept by each client's own store (`ServerCookies`), never by the system.
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false

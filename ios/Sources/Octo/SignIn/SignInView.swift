@@ -43,8 +43,8 @@ struct SignInView: View {
         guard let height = window?.safeAreaLayoutGuide.layoutFrame.height, height > 0 else { return nil }
         return height
     }
-    /// The address field's lock grows with the text size, as "https://" beside it does.
-    @ScaledMetric(relativeTo: .body) private var lockSize: CGFloat = 13
+    /// The address's carets grow with the text size, as "https" beside them does.
+    @ScaledMetric(relativeTo: .body) private var caretSize: CGFloat = 10
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = CGFloat(HorizonForm.titleSize)
     /// A field took focus while the group waited to come into view: the callout then leaves the
     /// page where the person is.
@@ -157,8 +157,19 @@ struct SignInView: View {
                     .transition(.opacity)
                 }
             }
+            .overlay {
+                if let ask = model.plainAsk {
+                    PlainSheet(detail: ask.detail) {
+                        Task { await model.usePlain(session, sync: sync) }
+                    } cancel: {
+                        model.refusePlain()
+                    }
+                    .transition(.opacity)
+                }
+            }
             .animation(.easeOut(duration: 0.2), value: model.scanning)
             .animation(.easeOut(duration: 0.2), value: model.question)
+            .animation(.easeOut(duration: 0.2), value: model.plainAsk)
     }
 
     /// `covered`, with what the page does as the model, the focus and the keyboard change.
@@ -491,7 +502,7 @@ struct SignInView: View {
         JoinedFields {
             JoinedFieldRow(icon: .globe, title: SignInWords.serverAddress, value: model.rest, onChange: { model.typeAddress($0, session: session) },
                            placeholder: "music.example.com", contentType: .URL, keyboardType: .URL,
-                           submitLabel: addressNext == nil ? .done : .next, leading: { schemeToggle }, onSubmit: addressNext,
+                           submitLabel: addressNext == nil ? .done : .next, after: { schemeToggle }, onSubmit: addressNext,
                            focus: $focus, field: .address, readOnly: model.holdsSignUp)
                 // A refused link pasted here leaves the field drawn again without it, with focus back in it.
                 .id(model.addressResets)
@@ -518,25 +529,32 @@ struct SignInView: View {
         }
     }
 
-    /// The scheme inside the address field: a lock and "https://", or an open lock and "http://".
-    private var schemeToggle: some View {
-        Button(action: model.toggleScheme) {
-            HStack(spacing: 4) {
-                Image(systemName: model.scheme == .https ? "lock.fill" : "lock.open.fill")
-                    .font(.system(size: lockSize, weight: .semibold))
-                    .foregroundStyle(model.scheme == .https ? OctoColor.accent : OctoColor.textMuted)
-                Text(model.scheme.prefix).font(.octoJoinedValue).foregroundStyle(OctoColor.textMuted)
+    /// How a typed address travels, at the end of its own line: https or http in quiet ink, with the
+    /// two carets of something that changes when pressed. While the address is held it only says which.
+    @ViewBuilder private var schemeToggle: some View {
+        if !model.rest.isEmpty {
+            Button(action: model.toggleScheme) {
+                HStack(spacing: 4) {
+                    Text(model.scheme.rawValue).font(.octoJoinedValue)
+                        .foregroundStyle(OctoColor.textSecondary)
+                    if !model.holdsSignUp {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: caretSize, weight: .semibold))
+                            .foregroundStyle(OctoColor.textMuted)
+                    }
+                }
+                .padding(.leading, 12)
+                .fixedSize()
+                // Easier to touch than its own line, without making the row taller.
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+                .padding(.vertical, -12)
             }
-            .fixedSize()
-            // Easier to touch than its own line, without making the row taller.
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-            .padding(.vertical, -12)
+            .buttonStyle(.plain)
+            .disabled(model.holdsSignUp)
+            .accessibilityLabel(model.scheme == .https ? "Encrypted, https" : "Not encrypted, http")
+            .accessibilityHint(model.scheme == .https ? "Use http" : "Use https")
         }
-        .buttonStyle(.plain)
-        .disabled(model.holdsSignUp)
-        .accessibilityLabel(model.scheme == .https ? "Encrypted, https" : "Not encrypted, http")
-        .accessibilityHint(model.scheme == .https ? "Use http" : "Use https")
     }
 
     /// Next on the address: to the Name where it shows, to Your name while an invite shows, else to
@@ -651,7 +669,7 @@ struct SignInView: View {
         switch note {
         case .encrypted: FormNote(.encrypted, "Encrypted connection")
         case .homeNetwork: FormNote(.unencrypted, "Not encrypted. Fine on your home network.")
-        case .tokenInTheOpen: FormNote(.unencrypted, "Not encrypted. Your password goes as a one-time token, but the rest can be read on the way.")
+        case .tokenInTheOpen: FormNote(.unencrypted, "Not encrypted. Your password is scrambled, but anyone on the way could still sign in as you.")
         case .legacyInTheOpen: FormNote(.error, "Not encrypted, and a legacy password travels as it is. Anyone on the way can read it.")
         case .apiKeyInTheOpen: FormNote(.error, SignInWords.apiKeyInTheOpen)
         }
@@ -971,6 +989,41 @@ struct TrustSheet: View {
             }
             AnswerRow(gap: 10) {
                 AccentButton(SignInWords.trustConfirm, size: .medium, fillWidth: true, action: trust)
+                GlazeButton("Cancel", size: .medium, fillWidth: true, action: cancel)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Asks before a server that answers only over plain http is signed in to.
+struct PlainSheet: View {
+    let detail: String
+    let use: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: 380)
+        .octoGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Rectangle().fill(OctoShade(0.45)).ignoresSafeArea().onTapGesture(perform: cancel))
+        .accessibilityAddTraits(.isModal)
+        .accessibilityLabel(SignInWords.plainTitle)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(SignInWords.plainTitle).font(.octoHeadline)
+            Text(detail).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary)
+            AnswerRow(gap: 10) {
+                AccentButton(SignInWords.plainConfirm, size: .medium, fillWidth: true, action: use)
                 GlazeButton("Cancel", size: .medium, fillWidth: true, action: cancel)
             }
         }

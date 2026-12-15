@@ -2,6 +2,8 @@ package app.winters.octo.ui.settings
 
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.playback.START_AFTER_SETTING
+import app.winters.octo.playback.STREAM_FORMAT_HELP
+import app.winters.octo.playback.STREAM_FORMAT_TITLE
 import app.winters.octo.radio.SONG_RADIO
 
 import app.winters.octo.covers.PLAYLIST_COVERS_SETTING
@@ -451,6 +453,10 @@ object SettingsIndex {
         "download_format", SettingsPage.Streaming, "Download format", "What smaller downloads are saved as",
         listOf("opus", "aac", "mp3", "format", "codec", "offline"), section = "Downloads",
     )
+    val StreamFormat = add(
+        "stream_format", SettingsPage.AudioQuality, STREAM_FORMAT_TITLE, STREAM_FORMAT_HELP,
+        listOf("opus", "aac", "mp3", "format", "codec", "data saver"), section = "This app",
+    )
     val WifiOnly = add(
         "wifi_only", SettingsPage.Streaming, "Download on Wi-Fi only", "Downloads wait for Wi-Fi",
         listOf("mobile data", "cellular"), section = "Downloads",
@@ -530,6 +536,10 @@ object SettingsIndex {
     val ListenBrainz = add(
         "listenbrainz", SettingsPage.Scrobbling, "ListenBrainz", "Add the songs you play to your profile",
         listOf("scrobble", "history", "stats", "profile", "token"),
+    )
+    val ListenServer = add(
+        "listen_server", SettingsPage.Scrobbling, "Plays go to", "ListenBrainz, or a Koito or Maloja server of your own",
+        listOf("scrobble", "server address", "self-hosted", "own server", "listenbrainz", "api key"),
     )
     val SendPlays = add(
         "send_plays", SettingsPage.Scrobbling, "Send plays of", "All songs, or only songs on this phone",

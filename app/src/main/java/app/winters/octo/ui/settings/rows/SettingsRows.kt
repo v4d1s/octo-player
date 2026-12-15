@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,26 +26,33 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.winters.octo.design.LineSlider
@@ -58,6 +64,7 @@ import app.winters.octo.design.SliderLook
 import app.winters.octo.design.raisedPanel
 import app.winters.octo.ui.common.LocalChoiceSheet
 import app.winters.octo.ui.common.choiceAnchor
+import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.ui.settings.SettingEntry
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -107,22 +114,60 @@ fun SettingsGroup(
                 )
             }
         }
-        SubcomposeLayout(Modifier.fillMaxWidth().raisedPanel(GroupShape)) { constraints ->
+        val dividers = remember { SettingsDividerYs() }
+        val hairlineColor = OctoColors.TextPrimary.copy(alpha = 0.10f)
+        Layout(
+            content = content,
+            modifier = Modifier
+                .fillMaxWidth()
+                .raisedPanel(GroupShape)
+                .drawBehind {
+                    dividers.version
+                    if (dividers.count <= 0) return@drawBehind
+                    val startX = separatorInset.toPx()
+                    val width = (size.width - startX).coerceAtLeast(0f)
+                    val leftX = if (layoutDirection == LayoutDirection.Rtl) 0f else startX
+                    for (i in 0 until dividers.count) {
+                        drawRect(
+                            color = hairlineColor,
+                            topLeft = Offset(leftX, dividers.offsets[i].toFloat()),
+                            size = Size(width, 1f),
+                        )
+                    }
+                },
+        ) { measurables, constraints ->
             val loose = constraints.copy(minHeight = 0)
-            val rows = subcompose("rows", content).map { it.measure(loose) }.filter { it.height > 0 }
-            val lines = subcompose("lines") {
-                repeat((rows.size - 1).coerceAtLeast(0)) { Hairline(separatorInset) }
-            }.map { it.measure(loose) }
-            val height = rows.sumOf { it.height } + lines.sumOf { it.height }
+            val rows = ArrayList<Placeable>(measurables.size)
+            for (i in measurables.indices) {
+                val p = measurables[i].measure(loose)
+                if (p.height > 0) rows.add(p)
+            }
+            val dividerCount = (rows.size - 1).coerceAtLeast(0)
+            var changed = dividers.count != dividerCount
+            if (dividers.offsets.size < dividerCount) {
+                dividers.offsets = IntArray(dividerCount)
+                changed = true
+            }
+            dividers.count = dividerCount
+            var height = 0
+            for (i in rows.indices) {
+                height += rows[i].height
+                if (i < dividerCount) {
+                    if (dividers.offsets[i] != height) {
+                        dividers.offsets[i] = height
+                        changed = true
+                    }
+                    height += 1
+                }
+            }
+            if (changed) dividers.version++
             layout(constraints.maxWidth, height) {
                 var y = 0
-                rows.forEachIndexed { index, row ->
+                for (i in rows.indices) {
+                    val row = rows[i]
                     row.place(0, y)
                     y += row.height
-                    lines.getOrNull(index)?.let { line ->
-                        line.place(0, y)
-                        y += line.height
-                    }
+                    if (i < dividerCount) y += 1
                 }
             }
         }
@@ -132,17 +177,10 @@ fun SettingsGroup(
     }
 }
 
-// One physical pixel, starting under the rows' text.
-@Composable
-private fun Hairline(inset: Dp) {
-    val onePixel = with(LocalDensity.current) { 1.toDp() }
-    Box(
-        Modifier
-            .padding(start = inset)
-            .fillMaxWidth()
-            .height(onePixel)
-            .background(OctoColors.TextPrimary.copy(alpha = 0.10f)),
-    )
+private class SettingsDividerYs {
+    var offsets = IntArray(8)
+    var count = 0
+    var version by mutableIntStateOf(0)
 }
 
 // What every row shares: its height and padding, a tap when it has one,
@@ -155,24 +193,33 @@ internal fun RowFrame(
     content: @Composable RowScope.() -> Unit,
 ) {
     val highlight = LocalSettingsHighlight.current
-    val glow = remember { Animatable(0f) }
-    val requester = remember { BringIntoViewRequester() }
-    if (entry != null && highlight.id == entry.id) {
-        LaunchedEffect(highlight) {
-            highlight.onShown()
-            delay(SETTLE_MS)
-            requester.bringIntoView()
-            glow.animateTo(1f, tween(250))
-            delay(HOLD_MS)
-            glow.animateTo(0f, tween(700))
+    val targeted = entry != null && highlight.id == entry.id
+    var everTargeted by remember { mutableStateOf(false) }
+    if (targeted && !everTargeted) everTargeted = true
+    val glowModifier = if (everTargeted) {
+        val glow = remember { Animatable(0f) }
+        val requester = remember { BringIntoViewRequester() }
+        if (targeted) {
+            LaunchedEffect(highlight) {
+                highlight.onShown()
+                delay(SETTLE_MS)
+                requester.bringIntoView()
+                glow.animateTo(1f, tween(250))
+                delay(HOLD_MS)
+                glow.animateTo(0f, tween(700))
+            }
         }
+        val glowInk = OctoColors.Accent
+        Modifier
+            .bringIntoViewRequester(requester)
+            .drawBehind { if (glow.value > 0f) drawRect(glowInk.copy(alpha = 0.14f * glow.value)) }
+    } else {
+        Modifier
     }
-    val glowInk = OctoColors.Accent
     Row(
         Modifier
             .fillMaxWidth()
-            .bringIntoViewRequester(requester)
-            .drawBehind { if (glow.value > 0f) drawRect(glowInk.copy(alpha = 0.14f * glow.value)) }
+            .then(glowModifier)
             .then(modifier)
             .heightIn(min = minHeight)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -228,7 +275,7 @@ fun ChoiceRow(
     RowFrame(entry, Modifier.choiceAnchor(sheet).clickable(enabled = enabled, role = Role.Button, onClick = onClick)) {
         TitleValue(title, helper, value, enabled, answers = answers, belows = if (helper != null) helpers else emptyList())
         Icon(
-            painterResource(OctoIcons.Chevron),
+            octoIcon(OctoIcons.Chevron),
             contentDescription = null,
             tint = OctoColors.TextMuted,
             modifier = Modifier.size(18.dp).alpha(if (enabled) 1f else 0.5f),
@@ -242,7 +289,8 @@ fun ChoiceRow(
 // up to its share of the row (0.8 to the title's 1), or up to all the room
 // the title leaves when the title fits on one line beside it. The title
 // takes the rest, so a short value never leaves it wrapping beside an
-// empty gap. Busy, a spinner stands at the value's end in its place, and
+// empty gap. A value's longest word is never broken while the title's still
+// fits beside it. Busy, a spinner stands at the value's end in its place, and
 // the value keeps its room.
 @Composable
 private fun RowScope.TitleValue(
@@ -287,7 +335,10 @@ private fun RowScope.TitleValue(
             label.maxIntrinsicWidth(Constraints.Infinity),
             belows.maxOfOrNull { measurer.measure(it, OctoType.caption, maxLines = 1, softWrap = false).size.width } ?: 0,
         )
-        val most = maxOf((room * ValueShare).roundToInt(), room - labelWide)
+        fun longestWord(texts: List<String>, style: TextStyle): Int =
+            texts.flatMap { it.split(" ") }.maxOf { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width }
+        val wordRoom = minOf(longestWord(answers + value, OctoType.bodySmall), room - longestWord(listOf(title), OctoType.body))
+        val most = maxOf((room * ValueShare).roundToInt(), room - labelWide, wordRoom)
         val wide = minOf(need, most)
         // A row tall anyway beside a long line under its title may take a narrower value, its widest
         // answers wrapping to two lines at a space: as wide as its 2nd widest answer, then its 3rd, and
@@ -367,9 +418,9 @@ internal fun narrowValue(wide: Int, ones: List<Int>, twos: List<Int>, label: (In
 @Composable
 internal fun MarkOrIcon(@DrawableRes icon: Int, brand: Boolean, tint: Color, size: Dp) {
     if (brand) {
-        Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(size))
+        Image(octoIcon(icon), contentDescription = null, modifier = Modifier.size(size))
     } else {
-        Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(size))
+        Icon(octoIcon(icon), contentDescription = null, tint = tint, modifier = Modifier.size(size))
     }
 }
 
@@ -425,7 +476,7 @@ fun ActionRow(
         if (busy && trailing == null) CircularProgressIndicator(color = OctoColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
         if (chevron && !busy) {
             Icon(
-                painterResource(OctoIcons.Chevron),
+                octoIcon(OctoIcons.Chevron),
                 contentDescription = null,
                 tint = OctoColors.TextMuted,
                 modifier = Modifier.size(20.dp).alpha(if (enabled) 1f else 0.5f),

@@ -74,7 +74,7 @@ class SignInSitesTest {
             val lines = text.lines()
             val sites = lines.indices.filter { lines[it].contains(".failed(tried, ") }
             assertEquals(expected, sites.size)
-            sites.forEach { i -> assertTrue(lines[i - 1], lines[i - 1].contains(".result = false to ")) }
+            sites.forEach { i -> assertTrue(lines[i - 1], Regex("""\.result = (false to |form\.failure\()""").containsMatchIn(lines[i - 1])) }
             total += sites.size
         }
         assertEquals(9, total)
@@ -145,18 +145,18 @@ class SignInSitesTest {
         assertTrue(groups.contains("GlassField("))
     }
 
-    // Only the address row passes a leading part (the scheme toggle), among
+    // Only the address row passes something after its words (the scheme), among
     // the page's joined rows and the sheet's.
     @Test
-    fun onlyTheAddressRowPassesLeading() {
+    fun onlyTheAddressRowPutsTheSchemeAfterItsWords() {
         listOf("SignInPage.kt" to page, "ServerSheet" to sheet).forEach { (name, text) ->
-            val leading = calls(text, "JoinedFieldRow(").filter { it.contains("leading =") }
-            assertEquals(name, 1, leading.size)
-            assertTrue(name, leading.single().contains("SignInWords.SERVER_ADDRESS"))
-            assertTrue(name, leading.single().contains("JoinedScheme("))
+            val after = calls(text, "JoinedFieldRow(").filter { it.contains("after =") }
+            assertEquals(name, 1, after.size)
+            assertTrue(name, after.single().contains("SignInWords.SERVER_ADDRESS"))
+            assertTrue(name, after.single().contains("JoinedScheme("))
         }
         assertTrue(calls(join, "JoinedFieldRow(").isNotEmpty())
-        assertTrue(calls(join, "JoinedFieldRow(").none { it.contains("leading =") })
+        assertTrue(calls(join, "JoinedFieldRow(").none { it.contains("after =") })
     }
 
     @Test
@@ -220,7 +220,7 @@ class SignInSitesTest {
     // The server sheets never take a family link: their address only types.
     @Test
     fun theServerSheetsAddressOnlyTypes() {
-        assertTrue(sheet.contains("onChange = form::typeAddress"))
+        assertTrue(sheet.contains("onChange = { form.typeAddress(it) }"))
         assertFalse(sheet.contains("takeJoinLink"))
     }
 
@@ -231,7 +231,7 @@ class SignInSitesTest {
     fun everyCloseButTheSheetsOwnGoesThroughDismiss() {
         assertTrue(menus.contains("Key.Escape -> host.dismiss()"))
         assertTrue(menus.contains("awaitFirstDown(requireUnconsumed = true)\n                    host.dismiss()"))
-        assertEquals(2, count(app, "if (!popups.dismissAll()) return"))
+        assertEquals(3, count(app, "if (!popups.dismissAll()) return"))
         assertTrue(app.contains("popups.open -> popups.dismiss()"))
         assertFalse(app.contains("popups.close()"))
     }
@@ -288,12 +288,12 @@ class SignInSitesTest {
     @Test
     fun theLinkRouteChecksForAnOpenSignIn() {
         val route = slice(join, "fun AppState.openFamilyLink(", "\n}\n")
-        assertTrue(route.contains("if (switching != null || signInOpen(form.busy, form.question != null, form.received != null, form.signedUp != null)) {"))
+        assertTrue(route.contains("if (switching != null || signInOpen(form.busy, form.asking, form.received != null, form.signedUp != null)) {"))
         assertTrue(route.contains("val open = popups.request?.takeIf { it.open() }\n    if (open != null || switching != null) {"))
         val go = slice(slice(join, "private fun ColumnScope.LinkSheet(", "\n}\n"), "    fun go() {", "\n    }\n")
         assertTrue(go.contains("if (form.busy || app.switching != null) return"))
-        assertTrue(route.contains("busy = { signInOpen(form.committing, form.question != null, form.received != null, form.signedUp != null) },"))
-        assertTrue(route.contains("open = { signInOpen(form.busy, form.question != null, form.received != null, form.signedUp != null) },"))
+        assertTrue(route.contains("busy = { signInOpen(form.committing, form.asking, form.received != null, form.signedUp != null) },"))
+        assertTrue(route.contains("open = { signInOpen(form.busy, form.asking, form.received != null, form.signedUp != null) },"))
         assertTrue(route.contains("link = true,"))
     }
 }

@@ -58,6 +58,7 @@ import app.winters.octo.design.DesktopType
 import app.winters.octo.design.FrameSize
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.IconAction
+import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.IconSize
 import app.winters.octo.design.JoinedDivider
 import app.winters.octo.design.MenuRow
@@ -101,6 +102,7 @@ import app.winters.octo.server.passwordChangeWords
 import app.winters.octo.server.passwordDraftProblem
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.serverupdate.upToDateLine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Settings > Servers: a newer Octo for the server in use, the servers kept
@@ -112,9 +114,16 @@ import kotlinx.coroutines.launch
 internal fun ServerRows(app: AppState) {
     val settings by app.settings.state.collectAsState()
     val connection = app.connection
+    val still = LocalReduceMotion.current
+    var firstEntry by remember { mutableStateOf(true) }
     // Every server is asked how it is while the page is on screen, and
-    // again once another is in use.
-    LaunchedEffect(connection, settings.servers.size) { app.serverFacts.refresh() }
+    // again once another is in use. Wait for the Settings swap to finish
+    // on initial entry when motion is enabled so responses do not recompose mid-slide.
+    LaunchedEffect(connection, settings.servers.size) {
+        if (!still && firstEntry) delay(380L)
+        firstEntry = false
+        app.serverFacts.refresh()
+    }
     if (connection?.isOcto == true) ServerUpdateCard(app)
     SettingsCard("Your servers", OctoIcons.Servers) {
         settings.servers.forEach { server ->
@@ -358,8 +367,8 @@ private fun serverSheet(
         scrim = true,
         scrollsItself = true,
         first = first,
-        busy = { signInOpen(form.committing, form.question != null, form.received != null, form.signedUp != null) },
-        open = { signInOpen(form.busy, form.question != null, form.received != null, form.signedUp != null) },
+        busy = { signInOpen(form.committing, form.asking, form.received != null, form.signedUp != null) },
+        open = { signInOpen(form.busy, form.asking, form.received != null, form.signedUp != null) },
         noteLink = form::noteLink,
     ) { close ->
         key(opening) { CompositionLocalProvider(LocalInSheet provides true) { ServerSheet(app, kind, server, form, first, close) } }
@@ -413,8 +422,12 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
         form.busy = true
         form.waiting = false
         form.result = null
-        val tried = form.attemptAddress
         scope.launch {
+            if (!form.findAddress(app.accounts)) {
+                form.busy = false
+                return@launch
+            }
+            val tried = form.attemptAddress
             when (val tested = app.accounts.test(form.request(), keptId = server?.id?.takeIf { form.keepsSecret })) {
                 is TestOutcome.Reached -> {
                     form.tried(tested.tried)
@@ -422,7 +435,7 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
                     form.result = true to tested.facts.summary()
                 }
                 is TestOutcome.Failed -> {
-                    form.result = false to tested.message
+                    form.result = form.failure(tested.message)
                     form.failed(tried, tested.gateway)
                     form.tried(tested.tried)
                     if (tested.certificate) form.askForCertificate()
@@ -450,8 +463,12 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
         // Taken now, so a switch, sign-out or removal asked for while this
         // is checked comes after it.
         val ticket = app.accounts.ticket()
-        val tried = form.attemptAddress
         scope.launch {
+            if (!form.findAddress(app.accounts)) {
+                form.busy = false
+                return@launch
+            }
+            val tried = form.attemptAddress
             val outcome = saveSheet(app.accounts, kind, server, form, ticket)
             form.busy = false
             when (outcome) {
@@ -471,7 +488,7 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
                     app.scope.launch { app.serverFacts.refresh() }
                 }
                 is SignInOutcome.Failed -> {
-                    form.result = false to outcome.message
+                    form.result = form.failure(outcome.message)
                     form.failed(tried, outcome.gateway)
                     form.tried(outcome.tried)
                     if (outcome.certificate) form.askForCertificate()
@@ -508,6 +525,21 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
         }
         return
     }
+    val plain = form.plainAsk
+    if (plain != null) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            PlainQuestion(
+                plain,
+                onUse = {
+                    form.usePlain()
+                    again?.invoke()
+                },
+                onCancel = form::refusePlain,
+            )
+            LinkNote(form)
+        }
+        return
+    }
 
     FormSheetTitle(
         when (kind) {
@@ -538,9 +570,9 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
                         SignInWords.SERVER_ADDRESS,
                         OctoIcons.Globe,
                         value = form.address,
-                        onChange = form::typeAddress,
+                        onChange = { form.typeAddress(it) },
                         placeholder = SignInWords.REQUIRED,
-                        leading = { JoinedScheme(form.scheme.prefix, form::toggleScheme) },
+                        after = { JoinedScheme(form.address, form.scheme, form::toggleScheme) },
                         onSubmit = ::save,
                         focus = if (kind == SheetKind.Add || kind == SheetKind.Secure) first else null,
                     )

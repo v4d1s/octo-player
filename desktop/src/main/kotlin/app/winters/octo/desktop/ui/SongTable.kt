@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.ui
 
+import app.winters.octo.catalog.linkedArtists
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.LocalReduceMotion
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -770,7 +771,6 @@ private fun SongRow(
     val dragEnd by rememberUpdatedState(onDragEnd)
     val dragCancel by rememberUpdatedState(onDragCancel)
     val hovered by interaction.collectIsHoveredAsState()
-    val key = LocalKeyColour.current
     val ring = FocusRingColor
     var moreAnchor by remember { mutableStateOf(IntRect.Zero) }
     Box(
@@ -835,9 +835,11 @@ private fun SongRow(
                     }
                 }
             }
-            Box(Modifier.width(RowEnd).onGloballyPositioned { moreAnchor = it.windowRect() }, contentAlignment = Alignment.Center) {
+            Box(Modifier.width(RowEnd), contentAlignment = Alignment.Center) {
                 if (hovered || picked) {
-                    IconAction(OctoIcons.More, "More", { onMore(IntOffset(moreAnchor.left, moreAnchor.bottom)) }, size = ControlHeight.S, iconSize = IconSize.Table, tint = OctoColors.TextSecondary)
+                    Box(Modifier.onGloballyPositioned { moreAnchor = it.windowRect() }) {
+                        IconAction(OctoIcons.More, "More", { onMore(IntOffset(moreAnchor.left, moreAnchor.bottom)) }, size = ControlHeight.S, iconSize = IconSize.Table, tint = OctoColors.TextSecondary)
+                    }
                 }
             }
         } }
@@ -891,7 +893,7 @@ private fun SongCell(
             else -> Txt(number(index, song), numbers, muted, align = TextAlign.End)
         }
         SongColumn.Title -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M + Space.Xxs)) {
-            if (covers) Cover(song.coverArt, Modifier.size(RowHeight.Roomy - Space.L), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs)
+            if (covers) Cover(song.coverArt, Modifier.size(RowHeight.Roomy - Space.L), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs, side = RowHeight.Roomy - Space.L)
             val failed = app.failedSongs[song.id]
             MarkedTitle(song, DesktopType.tableTitle, Modifier.weight(1f, fill = false)) { title ->
                 CutTxt(song.title, DesktopType.tableTitle, if (failed != null) muted else OctoColors.TextPrimary, title)
@@ -904,7 +906,7 @@ private fun SongCell(
                 OctoTooltip(upgradeHint(upgrade)) { ProgressRing(upgrade.fraction, size = IconSize.Inline - Space.Xxs) }
             }
         }
-        SongColumn.Artist -> LinkText(song.displayArtist ?: song.artist.orEmpty(), song.artistId) { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
+        SongColumn.Artist -> SongArtistLink(app, song)
         SongColumn.Album -> LinkText(song.album.orEmpty(), song.albumId) { app.navigator.go(Page.Album(it)) }
         SongColumn.Genre -> {
             val genre = (song.genres.firstOrNull() ?: song.genre).orEmpty()
@@ -986,6 +988,16 @@ private fun PickedBar(
             IconAction(OctoIcons.Close, "Let go of the picked songs", clear, size = ControlHeight.S, iconSize = IconSize.Table)
         }
     }
+}
+
+@Composable
+internal fun SongArtistLink(app: AppState, song: Song, text: String = song.displayArtist ?: song.artist.orEmpty(), queue: Boolean = false) {
+    val artists = remember(song) { song.linkedArtists() }
+    val link = if (artists.canOpenArtist()) {
+        Modifier.pointerHoverIcon(PointerIcon.Hand).tabStop(LocalTabStops.current).clickable(role = Role.Button) { app.openSongArtist(artists) }
+    } else Modifier
+    if (queue) CutTxt(text, DesktopType.meta, OctoColors.TextMuted, link)
+    else CutTxt(text, DesktopType.table, OctoColors.TextSecondary, link)
 }
 
 // Words that open a page when clicked: an artist's or album's name, shown

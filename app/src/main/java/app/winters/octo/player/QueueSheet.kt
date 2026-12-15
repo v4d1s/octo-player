@@ -1,5 +1,6 @@
 package app.winters.octo.player
 
+import app.winters.octo.ui.menu.songArtistAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,6 +59,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.runtime.NavKey
 import app.winters.octo.ui.common.SongTitle
 import app.winters.octo.design.GlassPopup
 import app.winters.octo.design.GlassSheet
@@ -113,6 +115,7 @@ fun QueueSheets(
     visible: Boolean,
     onDismiss: () -> Unit,
     backdrop: HazeState,
+    onOpen: (NavKey) -> Unit,
     onOpenRadioMix: () -> Unit = {},
 ) {
     // The song whose menu is open, kept after closing so it can slide away.
@@ -169,7 +172,15 @@ fun QueueSheets(
         title = "Song in the queue",
     ) {
         val shown = menuFor ?: return@GlassPopup
-        QueueRowMenu(shown, model, onDone = { menuOpen = false })
+        QueueRowMenu(
+            shown, model,
+            onOpen = { route ->
+                menuOpen = false
+                onDismiss()
+                onOpen(route)
+            },
+            onDone = { menuOpen = false },
+        )
     }
     GlassPopup(
         visible = saving,
@@ -521,8 +532,11 @@ private fun queueMore(upcoming: Boolean, played: Boolean, current: Boolean, acti
 // A song's menu from the queue: play it next, take it out, or stop the
 // music once it has played. The song that is on can only be the last one.
 @Composable
-private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onDone: () -> Unit) {
+private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (NavKey) -> Unit, onDone: () -> Unit) {
     val entry = shown.entry
+    val links by remember(entry.trackId) { model.onlineSongLinks(entry.trackId) }.collectAsStateWithLifecycle(null)
+    val online = links?.takeIf { it.trackId == entry.trackId }
+    val openArtist = songArtistAction(entry.trackId, online, onOpen = onOpen)
     GlassMenuPage(
         header = {
             GlassMenuHeader(entry.title, entry.artist) {
@@ -541,6 +555,15 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onDone: ()
             GlassMenuAction(OctoIcons.SleepTimer, "Stop after this song", onClick = {
                 model.sleepAfter(entry)
                 onDone()
+            })
+        }
+        online?.album?.let { route ->
+            GlassMenuAction(OctoIcons.Album, "Go to album", onClick = { onOpen(route) })
+        }
+        if (openArtist != null) {
+            GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
+                onDone()
+                openArtist()
             })
         }
         if (shown.place != QueuePlace.Current) {

@@ -41,10 +41,12 @@ import app.winters.octo.design.MenuRow
 import app.winters.octo.design.MenuTitle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.Corner
 import app.winters.octo.design.CutTxt
 import app.winters.octo.design.DesktopType
+import app.winters.octo.design.FrameSize
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.GlazeRound
 import app.winters.octo.design.IconAction
@@ -316,24 +318,34 @@ fun QuietLine(text: String, action: String? = null, onAction: () -> Unit = {}, m
 }
 
 // A genre's picture: four covers in a square when it has four different
-// ones, else one.
+// ones, else one. `side` is its size where the caller knows it.
 @Composable
-fun Mosaic(covers: List<String>, modifier: Modifier = Modifier) {
+fun Mosaic(covers: List<String>, modifier: Modifier = Modifier, side: Dp? = null) {
     if (covers.size >= 4) {
         Column(modifier.clip(Corner.ArtMShape)) {
             for (row in 0..1) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
-                    for (column in 0..1) Cover(covers[row * 2 + column], Modifier.weight(1f).fillMaxHeight(), shape = RectangleShape)
+                    for (column in 0..1) Cover(covers[row * 2 + column], Modifier.weight(1f).fillMaxHeight(), shape = RectangleShape, side = side?.div(2))
                 }
             }
         }
     } else {
-        Cover(covers.firstOrNull(), modifier, shape = Corner.ArtMShape, placeholder = OctoIcons.Genres)
+        Cover(covers.firstOrNull(), modifier, shape = Corner.ArtMShape, placeholder = OctoIcons.Genres, side = side)
     }
 }
 
 // How many cards fit across the page at `width`, each at least `card` wide.
 fun cardColumns(width: Dp, card: Dp = PageSize.Card): Int = gridColumns((width - PageSide * 2).value, card.value)
+
+// How wide a card's square cover is once MediaCard's outer padding is removed.
+fun cardCoverSide(width: Dp): Dp = (width - Space.Xl).coerceAtLeast(FrameSize.Hairline)
+
+// How wide each square cover inside an adaptive card grid is at `width`.
+fun gridCardSide(width: Dp, card: Dp = PageSize.Card): Dp {
+    val available = width - PageSide * 2
+    val columns = gridColumns(available.value, card.value)
+    return cardCoverSide(available / columns)
+}
 
 // A page's items, counted as they are added, so a link can scroll straight
 // to a section: `spots` gets each key's place in the list.

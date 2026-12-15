@@ -44,7 +44,7 @@ class LinkSitesTest {
         assertTrue(all.contains("routeSignInAsk(ask, sessions.servers.value, sessions.state.value, running, "))
         assertTrue(all.contains("sessions.signInAsked(ask)"))
         val select = code(between(shell, "onSelect = { index ->", "onRoundButton"))
-        assertTrue(select.contains("stack.reselect(running.open.value.isNotEmpty())"))
+        assertTrue(select.contains("stacks[selected].reselect(running.open.value.isNotEmpty())"))
         assertFalse(select.contains("while (stack.size > 1)"))
         assertEquals(4, Regex(Regex.escape("onDone = { stack.removeOwn(route) }")).findAll(shell).count())
         assertTrue(all.contains("stack.openJoin(FamilyJoinRoute(familyAppLink(what.link), opened = nextOpening()))"))
@@ -92,7 +92,7 @@ class LinkSitesTest {
             "onDone()",
             "GlazeButton(\"Sign in with a password\", vm::stopJoin, enabled = !vm.committing,",
             "readOnly = vm.holdsSignUp,",
-            "SchemeButton(vm.scheme, enabled = !vm.holdsSignUp, onClick = vm::toggleScheme)",
+            "SchemeButton(vm.address, vm.scheme, enabled = !vm.holdsSignUp, onClick = vm::toggleScheme)",
             "Modifier.bringIntoViewRequester(seen)",
         ).forEach { assertTrue(it, all.contains(it)) }
         // The trust question's own popup window cannot be built in a unit
@@ -121,7 +121,7 @@ class LinkSitesTest {
             "} finally { http.letGo() } waiting = false",
             "fun stopJoin() { if (committing) return linkJob?.cancel() linkJob = null busy = false waiting = false handOverStep = null leaveLink() }",
             "if (linkJob === coroutineContext.job) { busy = false waiting = false linkJob = null }",
-            "internal val marking: Job = viewModelScope.launch { snapshotFlow { signInOpen(busy, question != null, received != null, signedUp != null) }.collect { running.mark(this@SignInViewModel, it) } }",
+            "internal val marking: Job = viewModelScope.launch { snapshotFlow { signInOpen(busy, asking, received != null, signedUp != null) }.collect { running.mark(this@SignInViewModel, it) } }",
             "override fun onCleared() { linkJob?.cancel() running.mark(this, false) }",
             "signedUp?.let { username = it.account.username filledHost = it.main.host }",
             "signIns.signIn(request, signsInAgainTo(form, serverId))",

@@ -1,5 +1,12 @@
 package app.winters.octo.ui.menu
 
+import app.winters.octo.discovery.toFind
+import app.winters.octo.subsonic.ArtistRef
+import app.winters.octo.subsonic.Song
+import app.winters.octo.ui.nav.OnlineAlbumRoute
+import app.winters.octo.ui.nav.onlineSongLinks
+import app.winters.octo.ui.nav.ArtistRoute
+import app.winters.octo.ui.nav.OnlineArtistRoute
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.output.DeviceShape
@@ -35,6 +42,36 @@ import org.junit.Test
 
 class SongActionsTest {
     @Test
+    fun linksUseOnlyExactIdsOnTheCurrentServer() {
+        val credits = listOf(ArtistRef("a", "Same"), ArtistRef("b", "Same"), ArtistRef(name = "Guest"))
+        val choices = artistChoices(credits, "server:h", setOf("server:h:a", "server:other:b"))
+        assertEquals(listOf(ArtistRoute("server:h:a"), OnlineArtistRoute("b"), null), choices.map { it.route })
+        assertEquals("Guest", choices.last().name)
+    }
+
+    @Test
+    fun aPendingFindKeepsBothArtistLinksAndTheAlbumOnItsOwnServer() {
+        val song = Song("song", artist = "A, B", artistId = "band", albumId = "album")
+        val saved = song.toFind("one", 1)
+        val credits = listOf(ArtistRef("a", "A"), ArtistRef("b", "B"))
+        val pending = song.copy(artists = credits).toFind("two", 2)
+        val links = onlineSongLinks("two", pending, saved)!!
+        assertEquals(credits, links.artists)
+        assertEquals(OnlineAlbumRoute("album"), links.album)
+        assertEquals(links, onlineSongLinks("two", null, pending))
+        assertEquals(credits, onlineSongLinks("two", pending, saved.copy(sourceId = "two"))!!.artists)
+        assertEquals(listOf(ArtistRef("band", "A, B")), onlineSongLinks("one", pending, saved)!!.artists)
+        assertNull(onlineSongLinks("other", pending, saved))
+        assertNull(onlineSongLinks(null, pending, saved))
+    }
+
+    @Test
+    fun aGuestCanBeOpenedFromTheFirstArtistsPage() {
+        val page = MenuPlace(onArtistPage = true)
+        assertTrue(GoToArtist in songActions(find = false, radio = false, place = page, canOpenArtist = true))
+    }
+
+    @Test
     fun aLibrarySongOffersFindInFlacWhenTheServerCan() {
         assertEquals(
             listOf(PlayNext, AddToQueue, StartRadio, AddToPlaylist, FindFlac, Like, Rate, GoToAlbum, GoToArtist, Info),
@@ -49,6 +86,16 @@ class SongActionsTest {
         assertEquals(listOf(PlayNext, AddToQueue, Download, Info, FindSongs), songActions(find = true, radio = false, findSongs = true))
         assertEquals(listOf(Info, FindSongs), songMenuGroups(songActions(find = false, radio = false, findSongs = true))[3])
         assertEquals(false, FindSongs in songActions(find = false, radio = true))
+    }
+
+    @Test
+    fun anOnlineSongOffersOnlyThePagesItCanOpen() {
+        assertEquals(listOf(PlayNext, AddToQueue, Download, GoToAlbum, Info), songActions(find = true, radio = false, onlineAlbum = true))
+        assertEquals(listOf(PlayNext, AddToQueue, Download, GoToArtist, Info), songActions(find = true, radio = false, canOpenArtist = true))
+        assertEquals(
+            listOf(PlayNext, AddToQueue, Download, GoToAlbum, GoToArtist, Info),
+            songActions(find = true, radio = false, onlineAlbum = true, canOpenArtist = true),
+        )
     }
 
     @Test

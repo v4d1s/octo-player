@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -46,6 +48,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -54,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import app.winters.octo.connection.AdvancedGroup
 import app.winters.octo.connection.AdvancedRow
 import app.winters.octo.connection.GatewayWords
+import app.winters.octo.connection.PlainAsk
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.connection.formatFingerprint
 import app.winters.octo.connection.signInOpen
@@ -164,8 +169,9 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
         form.busy = true
         form.waiting = false
         form.result = null
-        val tried = form.attemptAddress
         runRequest {
+            if (!form.findAddress(app.accounts)) return@runRequest
+            val tried = form.attemptAddress
             when (val tested = app.accounts.test(form.request(), keptId = form.signsInAgainTo)) {
                 is TestOutcome.Reached -> {
                     form.tried(tested.tried)
@@ -173,7 +179,7 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                     form.result = true to tested.facts.summary()
                 }
                 is TestOutcome.Failed -> {
-                    form.result = false to tested.message
+                    form.result = form.failure(tested.message)
                     form.failed(tried, tested.gateway)
                     form.tried(tested.tried)
                     if (tested.certificate) form.askForCertificate()
@@ -190,8 +196,9 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
         form.busy = true
         form.waiting = false
         form.result = null
-        val tried = form.attemptAddress
         runRequest {
+            if (!form.findAddress(app.accounts)) return@runRequest
+            val tried = form.attemptAddress
             val kept = form.signsInAgainTo
             when (val done = if (kept != null) app.accounts.signInAgain(kept, form.request(), sameAccount = true) else app.accounts.signIn(form.request())) {
                 is SignInOutcome.Done -> {
@@ -201,7 +208,7 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                 }
                 is SignInOutcome.Saved -> Unit
                 is SignInOutcome.Failed -> {
-                    form.result = false to done.message
+                    form.result = form.failure(done.message)
                     form.failed(tried, done.gateway)
                     form.tried(done.tried)
                     if (done.certificate) form.askForCertificate()
@@ -235,13 +242,8 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
     LaunchedEffect(form) { form.keptServer?.let { form.knowSavedGateway(it, app.accounts.savedGateway(it)) } }
 
     // Focus starts in the address, or in the secret when the server and who
-    // signs in are already filled in.
-    // The fields are drawn in the page's own pass, after this runs: the
-    // first holds its requester from the next frame.
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { first.requestFocus() }
-    }
+    // signs in are already filled in. Requested inside JoinedPanel after layout
+    // so BoxWithConstraints subcomposition has already attached the field.
 
     // The certificate question floats in the middle of the window. Closing
     // it any way but trusting counts as no.
@@ -263,6 +265,24 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
         }
     }
 
+    // So does the question before plain http.
+    LaunchedEffect(form.plainAsk) {
+        val asked = form.plainAsk ?: return@LaunchedEffect
+        app.popups.showCentred(width = 400.dp) { close ->
+            DisposableEffect(Unit) { onDispose { if (form.plainAsk === asked) form.refusePlain() } }
+            PlainQuestion(
+                asked,
+                onUse = {
+                    form.usePlain()
+                    close()
+                    again?.invoke()
+                },
+                onCancel = close,
+            )
+            LinkNote(form)
+        }
+    }
+
     // The sign-in page group and the key row are brought into view from
     // here, outside Advanced, so closing it never ends a wait.
     val host = content?.let { CalloutHost(scroll, PageTopInset, it, settled = { true }, imeBottom = { 0 }, focus = calloutFocus, fade = PageFade) }
@@ -270,8 +290,8 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
     CalloutEffect(form.keyPending, host, { places.key }) { form.keyShown() }
     CalloutEffect(form.certificatePending, host, { places.special }) { form.certificatePending = false }
 
-    // While the certificate is asked about, the form steps back behind it.
-    val asking by animateFloatAsState(if (form.question != null) 0.35f else 1f, label = "asking")
+    // While a question waits, the form steps back behind it.
+    val asking by animateFloatAsState(if (form.asking) 0.35f else 1f, label = "asking")
     val density = LocalDensity.current
     val light = rememberHazeState()
     val scene = remember { HorizonState() }
@@ -316,19 +336,26 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                         form = {
                             Column(Modifier.fillMaxWidth().padding(top = if (tight) 12.dp else 30.dp).comingIn(come.fields, come)) {
                                 JoinedPanel(light) {
+                                    val startAtPassword = remember(form, joining) { form.startsAtPassword }
+                                    LaunchedEffect(form, joining) {
+                                        if (!(joining && startAtPassword)) {
+                                            withFrameNanos { }
+                                            runCatching { first.requestFocus() }
+                                        }
+                                    }
                                     JoinedFieldRow(
                                         SignInWords.SERVER_ADDRESS,
                                         OctoIcons.Globe,
                                         value = form.address,
                                         onChange = { if (!form.takeJoinLink(it, app.switching != null)) form.typeAddress(it) },
                                         placeholder = SignInWords.REQUIRED,
-                                        leading = { JoinedScheme(form.scheme.prefix, form::toggleScheme, enabled = !form.addressLocked) },
+                                        after = { JoinedScheme(form.address, form.scheme, form::toggleScheme, enabled = !form.addressLocked) },
                                         onSubmit = submit,
-                                        focus = if (form.startsAtPassword) null else first,
+                                        focus = if (startAtPassword) null else first,
                                         readOnly = form.addressLocked,
                                     )
                                     JoinedDivider()
-                                    if (joining) JoinRows(form, submit) else SignInRows(form, submit, places, if (form.startsAtPassword) first else null)
+                                    if (joining) JoinRows(form, submit) else SignInRows(form, submit, places, if (startAtPassword) first else null)
                                 }
                                 CompositionLocalProvider(LocalNoteRoom provides JoinedNoteRoom) {
                                     Notes {
@@ -499,7 +526,7 @@ private fun OtherServers(app: AppState) {
     // A sign-in open on the page (running, a question waiting, or a sign-up
     // or sealed sign-in held) is never replaced by another server's.
     val form = app.signInForm
-    val open = signInOpen(form.busy, form.question != null, form.received != null, form.signedUp != null)
+    val open = signInOpen(form.busy, form.asking, form.received != null, form.signedUp != null)
     Column(Modifier.padding(top = 16.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Txt(if (app.switching != null) "Opening ${app.switching?.name}" else "Or open another of your servers", OctoType.caption, OctoColors.TextMuted)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), modifier = Modifier.padding(top = 4.dp)) {
@@ -557,7 +584,13 @@ internal fun ResultLine(form: SignInForm) {
         FormNote(GatewayWords.POINTER, NoteKind.Error, onClick = form::pointTo)
         return
     }
-    form.result?.let { (ok, text) -> FormNote(text, if (ok) NoteKind.Info else NoteKind.Error) }
+    val result = form.result ?: return
+    val (ok, text) = result
+    val seen = remember { BringIntoViewRequester() }
+    var tall by remember { mutableStateOf(0) }
+    val clear = with(LocalDensity.current) { PageFade.toPx() }
+    LaunchedEffect(result, tall) { if (tall > 0) seen.bringIntoView(Rect(0f, 0f, 1f, tall + clear)) }
+    FormNote(text, if (ok) NoteKind.Info else NoteKind.Error, Modifier.bringIntoViewRequester(seen).onSizeChanged { tall = it.height })
 }
 
 // The settings most servers never need, under their head: getting to the
@@ -826,6 +859,21 @@ internal fun TrustQuestion(question: CertificateQuestion, onTrust: () -> Unit, o
         Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             GlazeCapsule(null, "Cancel", onCancel, height = ControlHeight.L)
             AccentButton(SignInWords.TRUST_CONFIRM, onTrust, Modifier.widthIn(min = SheetMainButton), size = ButtonSize.Medium)
+        }
+    }
+}
+
+// Asks before a server that answers only over plain http is signed in to.
+@Composable
+internal fun PlainQuestion(ask: PlainAsk, onUse: () -> Unit, onCancel: () -> Unit) {
+    PopupPadding {
+        Column(Modifier.fillMaxWidth().padding(top = Space.S), verticalArrangement = Arrangement.spacedBy(Space.M)) {
+            Txt(SignInWords.PLAIN_TITLE, SheetTitleWords, OctoColors.TextPrimary, Modifier.semantics { heading() }, maxLines = 3)
+            Txt(ask.detail, OctoType.bodySmall, OctoColors.TextSecondary, maxLines = 12)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            GlazeCapsule(null, "Cancel", onCancel, height = ControlHeight.L)
+            AccentButton(SignInWords.PLAIN_CONFIRM, onUse, Modifier.widthIn(min = SheetMainButton), size = ButtonSize.Medium)
         }
     }
 }
