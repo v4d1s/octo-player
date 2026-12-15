@@ -386,7 +386,7 @@ struct NowPlayingView: View {
                     places.card = frame
                 }
                 .elevation3()
-                .opacity(flight.hidesCard ? 0 : 1)
+                .modifier(FlightHidesCard(flight: flight))
                 // A full-screen loop takes the card's place, as the cover it was.
                 .opacity(backdropCovers ? 0 : 1)
                 .animation(.easeInOut(duration: Double(loopFadeMs) / 1000), value: backdropCovers)
@@ -496,6 +496,7 @@ struct NowPlayingView: View {
             }
             .preferredColorScheme(.dark)
             .octoOverArt()
+            .tint(.white)
         } label: {
             TitleGlyph(icon: .more, color: ink.opacity(titleIcons.alpha))
                 .contentShape(Rectangle())
@@ -587,6 +588,7 @@ struct NowPlayingView: View {
             }
             .preferredColorScheme(.dark)
             .octoOverArt()
+            .tint(.white)
         } label: {
             TitleGlyph(icon: .more, color: ink.opacity(titleIcons.alpha))
                 .contentShape(Rectangle())
@@ -1059,6 +1061,15 @@ final class PlayerEntrance {
     var corner: CGFloat = 50
     var rise: CGFloat = 28
     var riseAlpha = 0.0
+}
+
+/// Hides the player's card while the flying cover is in transit without invalidating the whole player.
+private struct FlightHidesCard: ViewModifier {
+    let flight: CoverFlight
+
+    func body(content: Content) -> some View {
+        content.opacity(flight.hidesCard ? 0 : 1)
+    }
 }
 
 /// The controls rising into place as the player opens.

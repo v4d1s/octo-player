@@ -48,7 +48,7 @@ enum class SongAction {
 // and queueing give way to the queue's own rows (play now, move), since
 // they would play or queue the songs a second time. Songs found online
 // (`outside`) are not in the library, so they cannot be favourites, be
-// rated or open a library album. Where the server can fetch them
+// rated or open an album or artist; where the server can fetch them
 // (`canAdd`) they can be added to it. A playlist's songs can come out of
 // it when the listener may change it (`ownsPlaylist`), and be moved only
 // when it keeps the order the listener sets (`movesInPlaylist`; a family
@@ -96,7 +96,8 @@ fun songMenuActions(
     // Whether the server saves songs found online: Find higher quality and
     // Find songs fetch copies, so they are left out while it does not.
     savesOutside: Boolean = true,
-    canOpenArtist: Boolean = !outside,
+    canOpenOutsideAlbum: Boolean = false,
+    canOpenOutsideArtist: Boolean = false,
 ): List<List<SongAction>> {
     val one = count == 1
     val toPlaylists = !outside || outsideToPlaylists
@@ -129,8 +130,8 @@ fun songMenuActions(
             SongAction.FindFlac.takeIf { canUpgrade && !outside && savesOutside },
         ),
         if (one) listOfNotNull(
-            SongAction.GoToAlbum.takeIf { !outside },
-            SongAction.GoToArtist.takeIf { canOpenArtist },
+            SongAction.GoToAlbum.takeIf { !outside || canOpenOutsideAlbum },
+            SongAction.GoToArtist.takeIf { !outside || canOpenOutsideArtist },
             SongAction.ShowInFolder.takeIf { !outside && inFolder },
         ) else emptyList(),
         listOfNotNull(

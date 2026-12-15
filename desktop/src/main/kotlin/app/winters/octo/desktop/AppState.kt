@@ -17,12 +17,14 @@ import app.winters.octo.subsonic.StreamQuality
 import app.winters.octo.desktop.offline.DesktopOffline
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotApplyResult
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.unit.IntRect
 import app.winters.octo.design.PopupHost
 import app.winters.octo.desktop.audio.SoundTarget
 import app.winters.octo.desktop.health.HealthModel
@@ -57,6 +59,7 @@ import app.winters.octo.desktop.queue.ServerQueueSync
 import app.winters.octo.desktop.queue.autoplaySongs
 import app.winters.octo.desktop.queue.queueNameFor
 import app.winters.octo.desktop.search.COMMAND_MARK
+import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.playback.QueueSource
 import app.winters.octo.playback.queueAddWords
 import app.winters.octo.desktop.system.PortalWatcher
@@ -236,6 +239,10 @@ class AppState(
     val navigator = Navigator()
     val popups = PopupHost()
     val searchFocus = FocusRequester()
+    internal var searchFocusAttachments by mutableIntStateOf(0)
+    internal val searchFocusAttached: Boolean get() = searchFocusAttachments > 0
+    internal var pendingSearchFocus by mutableStateOf(false)
+    internal var pendingSearchText by mutableStateOf("")
 
     // Whether the keyboard is in the side panel, where Escape closes it.
     var panelHasKeyboard by mutableStateOf(false)
@@ -415,7 +422,8 @@ class AppState(
     // it is, and the server applies the account's choice.
     fun streamParams(): Map<String, String> {
         val quality = StreamQuality.entries.firstOrNull { it.name == settings.current.playback.streamQuality } ?: StreamQuality.Original
-        return streamParamsFor(appPicksQuality(connection?.family == true, family.deviceMode), quality)
+        val format = DownloadFormat.named(settings.current.playback.streamFormat)
+        return streamParamsFor(appPicksQuality(connection?.family == true, family.deviceMode), quality, format)
     }
 
 
@@ -663,11 +671,18 @@ class AppState(
     // Opens the search box with the keyboard in it, for commands only with
     // `commands`.
     fun openSearch(commands: Boolean = false) {
+        val closingPopup = popups.open
+        if (!popups.dismissAll()) return
         fullPlayer = false
+        pendingSearchText = ""
         if (commands) search?.type(COMMAND_MARK)
         omnibox.open = true
         omnibox.highlight = 0
-        runCatching { searchFocus.requestFocus() }
+        if (!closingPopup && !inSettings && omnibox.trigger == IntRect.Zero && searchFocusAttached) {
+            runCatching { searchFocus.requestFocus() }
+        } else {
+            pendingSearchFocus = true
+        }
     }
 
     // Opens or closes the mini player; the system side sets it.
@@ -1041,6 +1056,8 @@ class AppState(
         versions.clearHandled()
         offline.clearServerState()
         washCovers.clear()
+        app.winters.octo.desktop.library.CoverRevisions.clear()
+        lyrics.sources.clear()
         clearOverrides()
         clearActiveRadioSession(cancelJob = true)
         together {
@@ -1349,6 +1366,8 @@ class AppState(
         clearOverrides()
         washCovers.clear()
         offline.clearServerState()
+        app.winters.octo.desktop.library.CoverRevisions.clear()
+        lyrics.sources.clear()
     }
 
     // Fills the sign-in page with a kept server, asking for its password;
@@ -1758,7 +1777,11 @@ class AppState(
             // A sheet whose sign-in commits stays, and Escape goes no further.
             popups.open -> popups.dismiss()
             fullPlayer -> fullPlayer = false
-            omnibox.open -> return false
+            omnibox.open -> if (pendingSearchFocus) {
+                omnibox.open = false
+                pendingSearchFocus = false
+                pendingSearchText = ""
+            } else return false
             shownPanel != null && panelHasKeyboard -> showSidePanel(null)
             typing && inSettings && ui.searchHasKeyboard -> if (ui.query.isNotEmpty()) ui.query = "" else leaveSettings()
             typing -> return false

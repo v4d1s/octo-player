@@ -4,13 +4,14 @@
 
 **The Android, iPhone, Windows, macOS and Linux apps for your Octo music server.**
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPL_v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/winters27/octo-player?label=latest)](https://github.com/winters27/octo-player/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/winters27/octo-player/total?label=downloads)](https://github.com/winters27/octo-player/releases)
 
 **[Download the latest release](https://github.com/winters27/octo-player/releases/latest)** · [Install](#install) · [The Octo server](https://github.com/winters27/octo)
 
-<a href="https://winters27.github.io/octo/fdroid/"><img src="https://f-droid.org/badge/get-it-on.png" alt="Get the Octo Android app on F-Droid" height="80"></a>
+<a href="https://winters27.github.io/octo/fdroid/"><img src="https://f-droid.org/badge/get-it-on.png" alt="Get the Octo Android app on F-Droid" height="80"></a><br>
+<a href="https://octoplayer.app/testflight/"><img src="docs/images/testflight-badge.png" alt="Join the Octo for iPhone beta on TestFlight" height="54"></a>
 
 </div>
 
@@ -29,7 +30,7 @@
 - **Honest labels.** A song you don't own is marked as such until you add it.
 - **Import your lists.** Bring playlists and liked songs from Spotify, Apple Music and more as a TuneMyMusic file, or add a public Spotify playlist or album link, to see what your library has of each list, keep one as a playlist, and let Octo fetch the rest a few songs an hour. On the desktop it is in the sidebar; on the phone, under Settings, Server. Needs an Octo with imports.
 
-These need an Octo server; the newest (radio that starts right away, the radio slider, Fix this song) need Octo 2026.12.13 or newer.
+These need an Octo server; the newest (streaming format chooser, complete artist pages, radio that starts right away, the radio slider, Fix this song) need Octo 2026.12.14 or newer.
 
 ## With any Subsonic server
 
@@ -85,7 +86,7 @@ Each version is one release on the [Releases page](https://github.com/winters27/
 
 The desktop app carries its own Java 25 runtime, so nothing else needs installing.
 
-A sideloaded iPhone copy stops opening when its signing ends (every 7 days with a free Apple ID). Refresh it in AltStore or SideStore before then; Settings > About shows the date.
+A sideloaded iPhone copy stops opening when its signing ends (every 7 days with a free Apple ID). Refresh it in AltStore or SideStore before then; Settings > About shows the date. A free Apple ID can register 10 App IDs a week and Octo uses 3 of them. If you run out, choose **Remove App Extensions** when AltStore asks: Octo then uses 1, without its widgets and its entry in the share sheet.
 
 ## Build from source
 
@@ -133,7 +134,15 @@ cd octo-player
 
 ## License
 
-[GPL-3.0](LICENSE)
+Octo Player is free, and it stays free. It is licensed under
+[PolyForm Noncommercial 1.0.0](LICENSE), with some extra permissions written at the top of that
+file:
+
+- **Use it anywhere**, at home or at work.
+- **Change it and share it**, as long as your version is free too. Donations are fine.
+- **Nobody may sell it**, put it behind a paywall, or build it into something they sell.
+
+Versions up to and including 1.16.0 came out under GPL-3.0 and stay available under it.
 
 "Octo" and the octopus logo are trademarks of Brandon Winters. The license covers the code,
 not the name: an app, build or service of your own needs a name of its own. Forking to send

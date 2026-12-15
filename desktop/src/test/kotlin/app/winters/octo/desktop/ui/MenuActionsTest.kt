@@ -1,5 +1,8 @@
 package app.winters.octo.desktop.ui
 
+import app.winters.octo.catalog.linkedArtists
+import app.winters.octo.subsonic.ArtistRef
+import app.winters.octo.subsonic.Song
 import app.winters.octo.server.OutsideAdd
 import app.winters.octo.server.STREAM_ONLY_NOTE
 import app.winters.octo.ui.upgrade.findHigherQualityLabel
@@ -11,15 +14,6 @@ import org.junit.Test
 
 // What each menu offers, group by group, in the words shown.
 class MenuActionsTest {
-    @Test
-    fun outsideArtistLinksBelongToOneSongOnly() {
-        val one = songMenuActions(1, SongPlace.Library, outside = true, canOpenArtist = true).flatten()
-        assertTrue(SongAction.GoToArtist in one)
-        assertFalse(SongAction.GoToAlbum in one)
-        assertFalse(SongAction.GoToArtist in songMenuActions(2, SongPlace.Library, outside = true, canOpenArtist = true).flatten())
-        assertFalse(SongAction.GoToArtist in songMenuActions(1, SongPlace.Library, canOpenArtist = false).flatten())
-    }
-
     private fun labels(count: Int, place: SongPlace = SongPlace.Library, outside: Boolean = false, owns: Boolean = false, starred: Boolean = false, last: String? = null) =
         songMenuActions(count, place, outside, owns, lastPlaylist = last != null).map { group -> group.map { songActionLabel(it, starred, last) } }
 
@@ -42,6 +36,39 @@ class MenuActionsTest {
         // Not for several songs, nor one found online.
         assertEquals(false, songMenuActions(3, SongPlace.Library, inFolder = true).flatten().contains(SongAction.ShowInFolder))
         assertEquals(false, songMenuActions(1, SongPlace.Library, outside = true, inFolder = true).flatten().contains(SongAction.ShowInFolder))
+    }
+
+    @Test
+    fun aSongFoundOnlineCanOpenItsLinkedAlbum() {
+        val linked = songMenuActions(1, SongPlace.Library, outside = true, canOpenOutsideAlbum = true)
+        assertEquals(listOf(SongAction.GoToAlbum), linked.single { SongAction.GoToAlbum in it })
+        assertEquals(false, SongAction.GoToArtist in linked.flatten())
+        assertEquals(false, SongAction.GoToAlbum in songMenuActions(1, SongPlace.Library, outside = true).flatten())
+        assertEquals(false, SongAction.GoToAlbum in songMenuActions(2, SongPlace.Library, outside = true, canOpenOutsideAlbum = true).flatten())
+    }
+
+    @Test
+    fun aSongWithoutACombinedArtistIdCanStillOpenItsArtists() {
+        val guest = ArtistRef(name = "Guest")
+        val song = Song("song", artists = listOf(ArtistRef("a", "A"), guest))
+        val artists = song.linkedArtists()
+        assertTrue(artists.canOpenArtist())
+        assertFalse(listOf(guest).canOpenArtist())
+        val actions = songMenuActions(1, SongPlace.Library, outside = true, canOpenOutsideArtist = artists.canOpenArtist())
+        assertTrue(SongAction.GoToArtist in actions.flatten())
+    }
+
+    @Test
+    fun aSongFoundOnlineCanOpenItsLinkedArtist() {
+        val linked = songMenuActions(
+            1, SongPlace.Library, outside = true, canOpenOutsideAlbum = true, canOpenOutsideArtist = true,
+        )
+        assertEquals(
+            listOf(SongAction.GoToAlbum, SongAction.GoToArtist),
+            linked.single { SongAction.GoToArtist in it },
+        )
+        val several = songMenuActions(2, SongPlace.Library, outside = true, canOpenOutsideArtist = true)
+        assertEquals(false, SongAction.GoToArtist in several.flatten())
     }
 
     @Test

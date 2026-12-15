@@ -125,7 +125,8 @@ public enum SettingsSummaries {
         if !prefs.enabled { return "Off" }
         if !prefs.connected { return "Not connected yet" }
         if prefs.needsAttention { return "Needs a new token" }
-        return "ListenBrainz as \(prefs.user ?? "")"
+        guard let user = prefs.user, !user.isEmpty else { return prefs.serverName }
+        return "\(prefs.serverName) as \(user)"
     }
 
     public static let backup = "Settings, playlists, likes and favorites"
@@ -175,8 +176,8 @@ public enum SettingsWords {
     }
 
     /// A stream size's line in its list: about how much data an hour uses.
-    public static func streamDetail(_ quality: StreamQuality) -> String? {
-        quality.kbps.map { "MP3, about \(Int((Double($0) * 0.45).rounded())) MB an hour" }
+    public static func streamDetail(_ quality: StreamQuality, sentAs format: DownloadFormat) -> String? {
+        quality.kbps.map { "\(format.label), about \(Int((Double($0) * 0.45).rounded())) MB an hour" }
     }
 }
 

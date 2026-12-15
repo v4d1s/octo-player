@@ -771,7 +771,6 @@ private fun SongRow(
     val dragEnd by rememberUpdatedState(onDragEnd)
     val dragCancel by rememberUpdatedState(onDragCancel)
     val hovered by interaction.collectIsHoveredAsState()
-    val key = LocalKeyColour.current
     val ring = FocusRingColor
     var moreAnchor by remember { mutableStateOf(IntRect.Zero) }
     Box(
@@ -836,9 +835,11 @@ private fun SongRow(
                     }
                 }
             }
-            Box(Modifier.width(RowEnd).onGloballyPositioned { moreAnchor = it.windowRect() }, contentAlignment = Alignment.Center) {
+            Box(Modifier.width(RowEnd), contentAlignment = Alignment.Center) {
                 if (hovered || picked) {
-                    IconAction(OctoIcons.More, "More", { onMore(IntOffset(moreAnchor.left, moreAnchor.bottom)) }, size = ControlHeight.S, iconSize = IconSize.Table, tint = OctoColors.TextSecondary)
+                    Box(Modifier.onGloballyPositioned { moreAnchor = it.windowRect() }) {
+                        IconAction(OctoIcons.More, "More", { onMore(IntOffset(moreAnchor.left, moreAnchor.bottom)) }, size = ControlHeight.S, iconSize = IconSize.Table, tint = OctoColors.TextSecondary)
+                    }
                 }
             }
         } }
@@ -892,7 +893,7 @@ private fun SongCell(
             else -> Txt(number(index, song), numbers, muted, align = TextAlign.End)
         }
         SongColumn.Title -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M + Space.Xxs)) {
-            if (covers) Cover(song.coverArt, Modifier.size(RowHeight.Roomy - Space.L), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs)
+            if (covers) Cover(song.coverArt, Modifier.size(RowHeight.Roomy - Space.L), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs, side = RowHeight.Roomy - Space.L)
             val failed = app.failedSongs[song.id]
             MarkedTitle(song, DesktopType.tableTitle, Modifier.weight(1f, fill = false)) { title ->
                 CutTxt(song.title, DesktopType.tableTitle, if (failed != null) muted else OctoColors.TextPrimary, title)

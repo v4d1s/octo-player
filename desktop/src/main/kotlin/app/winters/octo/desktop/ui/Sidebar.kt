@@ -161,7 +161,7 @@ fun Sidebar(
     val picks = remember { SidebarPicks() }
     fun go(page: Page) = app.navigator.go(page)
     Column(modifier.then(if (film) Modifier.chromeFilm(backdrop) else Modifier).padding(horizontal = Space.M, vertical = Space.M)) {
-        if (rail) RailSearch(app) else OmniField(app, Modifier.fillMaxWidth())
+        if (rail) RailSearch(app) else OmniField(app, Modifier.fillMaxWidth(), active = !app.inSettings)
         Spacer(Modifier.height(Space.S))
         LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list) {
             item(key = "home") { NavRow("Home", OctoIcons.Home, lit == SidebarItem.Top(Page.Home), rail) { go(Page.Home) } }
@@ -199,7 +199,8 @@ fun Sidebar(
             // Octo's own lists have a group of their own, below the listener's,
             // and its library upkeep lists another, closed until opened.
             val fromOcto = octoLists(app.playlists, listener, isOcto).flatMap { it.second }
-            val own = app.playlists.filter { it !in fromOcto }
+            val fromOctoIds = fromOcto.mapTo(HashSet(fromOcto.size)) { it.id }
+            val own = app.playlists.filter { it.id !in fromOctoIds }
             val upkeep = own.filter { it.octoUpkeep }
             val mine = own.filterNot { it.octoUpkeep }
             // Folders on a server that keeps them (sidebarPlaylistRows).

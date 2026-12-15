@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "The audio engine for the Octo desktop app: decoding, gapless, crossfade, sound shaping and output."
-license = "GPL-3.0-or-later"
+license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 
 [lib]
@@ -96,6 +96,12 @@ rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "
 [patch.crates-io]
 # cpal 0.18.2 with two leak fixes; see vendor/cpal/OCTO-PATCHES.md.
 cpal ={ path = "vendor/cpal" }
+
+# opus-decoder 0.1.1 shifts its one-byte band mask by up to 15 places (celt/vq.rs
+# extract_collapse_mask) and counts on the wrap, which is the RFC's own fold of
+# the two halves; checked, an ordinary song stops a debug build.
+[profile.dev.package.opus-decoder]
+overflow-checks = false
 
 [profile.release]
 lto = "thin"

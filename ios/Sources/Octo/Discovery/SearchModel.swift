@@ -30,6 +30,15 @@ final class SearchModel {
     private(set) var recent: [String] = []
     private(set) var hint = AddHintState()
 
+    /// Whether non-whitespace text is typed; flips only when the field empties or fills.
+    private(set) var hasText = false
+    /// Whether the typed query asks for live radio; flips only when that state changes.
+    private(set) var showsLiveRadio = false
+    /// What is typed, trimmed, as it stood when typing paused.
+    private(set) var settledText = ""
+    /// Query corresponding to the finished or failed online answer.
+    private(set) var discoverQuery = ""
+
     @ObservationIgnored private var discovery: Discovery?
     @ObservationIgnored private var player: Player?
     @ObservationIgnored private var downloads: Downloads?
@@ -41,8 +50,6 @@ final class SearchModel {
     @ObservationIgnored private var askedText: String?
     @ObservationIgnored private var namedFor: (NamedArtist, String)?
     @ObservationIgnored private var libraryKey: String?
-    /// What is typed, trimmed, as it stood when typing last paused.
-    @ObservationIgnored private var settledText = ""
     /// Whether this visit has counted the line saying what the plus does.
     @ObservationIgnored private(set) var hintCounted = false
 
@@ -74,6 +81,11 @@ final class SearchModel {
     // MARK: Changes
 
     private func textChanged() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmpty = !trimmed.isEmpty
+        if hasText != nonEmpty { hasText = nonEmpty }
+        let radio = looksLikeRadioSearch(trimmed)
+        if showsLiveRadio != radio { showsLiveRadio = radio }
         searchLibrary(wait: true)
         askServer()
     }
@@ -115,14 +127,16 @@ final class SearchModel {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let filter = self.filter
         libraryTask?.cancel()
+        guard folded.count >= 2, let discovery = self.discovery else {
+            libraryTask = nil
+            if settledText != typed { settledText = typed }
+            if results != nil { setResults(nil) }
+            return
+        }
         libraryTask = Task { [weak self] in
             if wait { try? await Task.sleep(for: .milliseconds(librarySearchAfterMs)) }
             guard !Task.isCancelled, let self else { return }
-            self.settledText = typed
-            guard folded.count >= 2, let discovery = self.discovery else {
-                self.setResults(nil)
-                return
-            }
+            if self.settledText != typed { self.settledText = typed }
             var found = await discovery.searchLibrary(folded, caps: searchCaps(filter))
             guard !Task.isCancelled else { return }
             found.listedFinds = listedFinds(self.downloads?.adoptions ?? [:], songIds: found.songs.map(\.id))
@@ -145,18 +159,20 @@ final class SearchModel {
         askedText = query
         askedServer = .some(server)
         discoverTask?.cancel()
-        discoverWhy = nil
+        if discoverWhy != nil { discoverWhy = nil }
         guard let query, let discovery else {
-            discover = .idle
+            if case .idle = discover {} else { discover = .idle }
+            if !discoverQuery.isEmpty { discoverQuery = "" }
             return
         }
-        discover = .loading
+        if case .loading = discover {} else { discover = .loading }
         discoverTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(discoverAfterMs))
             guard !Task.isCancelled, let self else { return }
             #if DEBUG
             if Self.driveOnline == "hold" { return }
             if Self.driveOnline == "fail" {
+                self.discoverQuery = query
                 self.discover = .failed
                 return
             }
@@ -167,6 +183,7 @@ final class SearchModel {
                 #if DEBUG
                 if Self.driveOnline == "empty" { found = found.map { _ in Discovered(songs: [], albums: [], artists: []) } }
                 #endif
+                self.discoverQuery = query
                 self.discover = found.map { .done($0) } ?? .idle
                 if let found, await discovery.takeIn(found) {
                     guard !Task.isCancelled else { return }
@@ -174,6 +191,7 @@ final class SearchModel {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                self.discoverQuery = query
                 self.discoverWhy = userMessage(error)
                 self.discover = .failed
             }
@@ -215,7 +233,10 @@ final class SearchModel {
     /// played.
     func keepSearch() { saveRecent(withRecent(recent, text)) }
 
-    func searchAgain(_ query: String) { text = query }
+    func searchAgain(_ query: String) {
+        text = query
+        searchLibrary(wait: false)
+    }
 
     func forget(_ query: String) { saveRecent(withoutRecent(recent, query)) }
 

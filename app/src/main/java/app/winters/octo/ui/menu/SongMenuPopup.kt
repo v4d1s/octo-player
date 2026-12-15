@@ -217,8 +217,11 @@ private fun SongActionsPage(
     // A playlist the listener may only listen to, or for a song found online
     // an upkeep list that refuses it, is never the quick add.
     val find = isFind(trackId)
+    val links by remember(trackId) { vm.onlineSongLinks(trackId) }.collectAsStateWithLifecycle(null)
+    val online = links?.takeIf { it.trackId == trackId }
     val last = recent.firstOrNull()?.let { id -> playlists.firstOrNull { it.id == id && it.takesSongs && !(find && it.refusesFinds) } }
     val context = state.lastContext
+    val openArtist = songArtistAction(trackId, online, context.artistId, vm, onOpen)
     val isLiked by remember(trackId) { vm.liked(trackId) }.collectAsStateWithLifecycle(false)
     val downloads by vm.downloadStates.collectAsStateWithLifecycle()
     val keptRow by remember(trackId) { vm.kept(trackId) }.collectAsStateWithLifecycle(null)
@@ -237,14 +240,12 @@ private fun SongActionsPage(
     val byHand = keptRow?.reasons?.contains(Reasons.MANUAL) == true
     val place = menuPlace(context, song.albumId, song.artistId)
     val phone = song.onPhone && !isFind(trackId)
-    val openArtist = songArtistAction(trackId, context.artistId, vm, onOpen)
     val actions = songActions(
         isFind(trackId),
         radio,
         share = shareId != null,
         offline = !song.onPhone || keptRow != null,
         place = place,
-        canOpenArtist = openArtist != null,
         phone = phone,
         lastPlaylist = last != null,
         upgrade = upgradable.isNotEmpty(),
@@ -259,6 +260,8 @@ private fun SongActionsPage(
         fixSong = fixRequest != null,
         outsideAdd = outsideActions.add,
         savesOutside = outsideMusic.savesOutside,
+        onlineAlbum = online?.album != null,
+        canOpenArtist = openArtist != null,
     )
     // A family account whose songs are saved rather than added.
     val saves = outsideActions.add == OutsideAdd.Save
@@ -369,7 +372,8 @@ private fun SongActionsPage(
                 )
                 SongAction.GoToAlbum -> GlassMenuAction(OctoIcons.Album, "Go to album", onClick = {
                     state.close()
-                    onOpen(AlbumRoute(song.albumId))
+                    val route: NavKey? = if (find) online?.album else AlbumRoute(song.albumId)
+                    route?.let(onOpen)
                 })
                 SongAction.GoToArtist -> GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
                     state.close()

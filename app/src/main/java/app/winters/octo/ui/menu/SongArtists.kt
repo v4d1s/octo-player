@@ -7,7 +7,9 @@ import androidx.compose.runtime.remember
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
+import app.winters.octo.catalog.isFind
 import app.winters.octo.data.SessionState
+import app.winters.octo.ui.nav.OnlineSongLinks
 import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.ui.common.Choice
 import app.winters.octo.ui.common.ChoiceRequest
@@ -30,6 +32,7 @@ internal fun artistChoices(credits: List<ArtistRef>, source: String, local: Set<
 @Composable
 internal fun songArtistAction(
     trackId: String?,
+    online: OnlineSongLinks?,
     currentArtist: String? = null,
     vm: SongMenuViewModel = hiltViewModel(),
     onOpen: (NavKey) -> Unit,
@@ -37,8 +40,11 @@ internal fun songArtistAction(
     if (trackId == null) return null
     val state by vm.artistSession.collectAsStateWithLifecycle()
     val session = (state as? SessionState.SignedIn)?.session
-    val artists = key(trackId, session) {
-        remember { vm.songArtists(trackId, session?.sourceId) }.collectAsStateWithLifecycle(emptyList()).value
+    val artists = if (isFind(trackId)) {
+        if (online == null || online.trackId != trackId || online.sourceId != session?.sourceId) return null
+        remember(online) { artistChoices(online.artists, online.sourceId, emptySet()) }
+    } else key(trackId, session) {
+        remember { vm.libraryArtists(trackId, session?.sourceId) }.collectAsStateWithLifecycle(emptyList()).value
     }
     val only = artists.singleOrNull()?.route
     if (artists.size < 2 && (only == null || only == currentArtist?.let(::ArtistRoute))) return null

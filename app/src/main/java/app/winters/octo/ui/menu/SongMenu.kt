@@ -1,10 +1,5 @@
 package app.winters.octo.ui.menu
 
-import app.winters.octo.catalog.creditsFor
-import app.winters.octo.catalog.SourceDao
-import app.winters.octo.catalog.readCredits
-import app.winters.octo.subsonic.ArtistRef
-import app.winters.octo.ui.nav.ArtistRoute
 import app.winters.octo.family.FamilyHub
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,7 +8,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.winters.octo.catalog.CatalogDao
+import app.winters.octo.catalog.ID_CHUNK
 import app.winters.octo.catalog.OnlineDao
+import app.winters.octo.catalog.SourceDao
+import app.winters.octo.catalog.creditsFor
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.catalog.isFind
@@ -35,6 +33,9 @@ import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.offline.OfflineDownloads
 import app.winters.octo.output.OutputChoice
 import app.winters.octo.playback.FindMap
+import app.winters.octo.ui.nav.ArtistRoute
+import app.winters.octo.ui.nav.songLinks
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.playback.LibraryRadio
 import app.winters.octo.playback.LikeStore
 import app.winters.octo.playback.ListSpec
@@ -208,8 +209,8 @@ fun menuPlace(context: SongMenuContext, albumId: String, artistId: String): Menu
     inPlayer = context.fromPlayer,
 )
 
-// A song found online can link to artists even before it joins the
-// library. Radio needs a server signed in; sharing needs
+// A song found online can link to its album and artists before it joins
+// the library. Radio needs a server signed in; sharing needs
 // a copy of the song on a server that shares. A library song only on a
 // server (`offline`) can be downloaded to the phone. One with a file on the
 // phone (`phone`) can send that file, ring with it, or delete it.
@@ -250,6 +251,7 @@ fun songActions(
     fixSong: Boolean = false,
     outsideAdd: OutsideAdd = OutsideAdd.Download,
     savesOutside: Boolean = true,
+    onlineAlbum: Boolean = false,
     canOpenArtist: Boolean = !find && !place.onArtistPage,
 ): List<SongAction> = buildList {
     add(SongAction.PlayNext)
@@ -270,6 +272,7 @@ fun songActions(
         if (place.inPlaylist) add(SongAction.RemoveFromPlaylist)
         if (place.selectable) add(SongAction.Select)
         if (owned) add(SongAction.Like)
+        if (onlineAlbum && !place.onAlbumPage) add(SongAction.GoToAlbum)
         if (canOpenArtist) add(SongAction.GoToArtist)
     } else {
         if (lastPlaylist) add(SongAction.AddToLastPlaylist)
@@ -361,6 +364,7 @@ fun keepOfflineEnabled(state: DownloadStatus?, byHand: Boolean): Boolean =
 @HiltViewModel
 class SongMenuViewModel @Inject constructor(
     private val catalog: CatalogDao,
+    private val sources: SourceDao,
     private val online: OnlineDao,
     private val likes: LikeStore,
     private val playback: PlaybackConnection,
@@ -381,8 +385,7 @@ class SongMenuViewModel @Inject constructor(
     private val playerSettings: PlayerSettings,
     // Finds a start plays before their rows are written.
     private val finds: FindMap,
-    sessions: SessionRepository,
-    private val sources: SourceDao,
+    private val sessions: SessionRepository,
     // What an add on a song found online does.
     private val outside: OutsideMode,
 ) : ViewModel() {
@@ -487,17 +490,11 @@ class SongMenuViewModel @Inject constructor(
     fun track(id: String): Flow<TrackEntity?> =
         if (isFind(id)) online.songFlow(id).map { (it ?: finds[id])?.asTrack() } else catalog.trackFlow(id)
 
+    internal fun onlineSongLinks(id: String) = online.songLinks(id, finds, sessions)
+
     internal val artistSession = sessions.state
 
-    internal fun songArtists(id: String, source: String?): Flow<List<SongArtistChoice>> {
-        if (isFind(id)) return online.songFlow(id).map { saved ->
-            val row = finds[id]?.takeIf { it.sourceId == source }
-                ?: saved?.takeIf { it.sourceId == source } ?: return@map emptyList()
-            val credits = row.artistCredits.readCredits().ifEmpty {
-                listOfNotNull(row.artistId?.takeIf(String::isNotBlank)?.let { ArtistRef(it, row.artist) })
-            }
-            routesFor(credits, row.sourceId)
-        }
+    internal fun libraryArtists(id: String, source: String?): Flow<List<SongArtistChoice>> {
         return catalog.trackFlow(id).map { song ->
             if (song == null) return@map emptyList()
             if (source != null) {
@@ -510,7 +507,7 @@ class SongMenuViewModel @Inject constructor(
 
     private suspend fun routesFor(credits: List<ArtistRef>, source: String): List<SongArtistChoice> {
         val ids = credits.filter { it.id.isNotBlank() }.map { "$source:${it.id}" }
-        val local = ids.chunked(900).flatMap { catalog.localArtistIds(source, it) }.toSet()
+        val local = ids.chunked(ID_CHUNK).flatMap { catalog.localArtistIds(source, it) }.toSet()
         return artistChoices(credits, source, local)
     }
 

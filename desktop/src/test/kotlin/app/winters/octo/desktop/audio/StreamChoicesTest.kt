@@ -1,6 +1,8 @@
 package app.winters.octo.desktop.audio
 
+import app.winters.octo.desktop.player.QueueEntry
 import app.winters.octo.desktop.settings.SettingsStore
+import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.playback.StartAfter
 import app.winters.octo.subsonic.StreamQuality
 import app.winters.octo.subsonic.Credentials
@@ -16,6 +18,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -79,6 +82,30 @@ class StreamChoicesTest {
     }
 
     @Test
+    fun aSmallerStreamIsAskedForInThePickedFormatAndTheFileAsItIsNeverIs() {
+        val client = SubsonicClient("http://music.test/".toHttpUrl(), Credentials("u", "p"), OkHttpClient())
+        fun asked(quality: StreamQuality, format: DownloadFormat) =
+            ServerSongs(params = { streamParams(appPicks = true, quality = quality, format = format) }, client = { client })
+                .addressOf(Song("s1", "A", suffix = "flac"))!!.source
+        for (format in DownloadFormat.entries) {
+            val url = asked(StreamQuality.DataSaver, format)
+            assertTrue(url, url.contains("format=${format.param}") && url.contains("maxBitRate=96"))
+            assertTrue(asked(StreamQuality.Original, format).contains("format=raw"))
+        }
+    }
+
+    @Test
+    fun theStreamingFormatIsOpusUntilPickedAndAPickIsKept() {
+        val file = File(folder.root, "settings.json")
+        file.writeText("""{"playback":{"streamQuality":"Standard"}}""")
+        val old = SettingsStore(file)
+        assertEquals(DownloadFormat.Opus, DownloadFormat.named(old.current.playback.streamFormat))
+        assertEquals("Standard", old.current.playback.streamQuality)
+        old.update { it.copy(playback = it.playback.copy(streamFormat = DownloadFormat.Aac.name)) }
+        assertEquals("Aac", SettingsStore(file).current.playback.streamFormat)
+    }
+
+    @Test
     fun aPickedQualityIsKept() {
         val file = File(folder.root, "settings.json")
         SettingsStore(file).update { it.copy(playback = it.playback.copy(streamQuality = StreamQuality.DataSaver.name)) }
@@ -100,5 +127,23 @@ class StreamChoicesTest {
         settings.update { it.copy(playback = it.playback.copy(startAfter = StartAfter.Safe)) }
         settings.update { it.copy(songSort = "title") }
         assertEquals(listOf("start after 1000", "start after 5000"), engine.calls)
+    }
+
+    @Test
+    fun malformedLocalIdsNeverFallBackToServerAndBlankGenresAreNull() {
+        val client = SubsonicClient("http://music.test/".toHttpUrl(), Credentials("u", "p"), OkHttpClient())
+        val server = ServerSongs(params = { emptyMap() }, client = { client })
+        val sources = LocalOrServer(server = server, kept = { null })
+        val badRadio = Song("radio::Broken Station", "Broken Station")
+        val badFile = Song("file::Broken File", "Broken File")
+        val badLocal = Song("local:", "Empty Local")
+        assertNull(sources.addressOf(badRadio))
+        assertNull(sources.addressOf(badFile))
+        assertNull(sources.addressOf(badLocal))
+        assertEquals("octo-unreachable:", sources.buildItem(QueueEntry(1L, badRadio), 0).source)
+        assertEquals("octo-unreachable:", sources.buildItem(QueueEntry(2L, badFile), 0).source)
+        assertEquals("octo-unreachable:", sources.buildItem(QueueEntry(3L, badLocal), 0).source)
+        assertNull(genreOf(Song("g1", "Empty", genres = listOf("", "   ".trim()))))
+        assertEquals("Ambient", genreOf(Song("g2", "Mixed", genres = listOf("", "Ambient"))))
     }
 }

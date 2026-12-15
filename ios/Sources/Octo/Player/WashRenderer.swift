@@ -14,14 +14,29 @@ final class WashGPU: @unchecked Sendable {
     let finalPass: MTLRenderPipelineState
     let mesh: MTLRenderPipelineState
 
-    nonisolated(unsafe) private static var made: WashGPU??
+    private let textureLock = NSLock()
+    private var cachedTextures: [String: MTLTexture] = [:]
+    private var cachedKeys: [String] = []
+    private static let loadedFlag = LoadedFlag()
 
     /// The programs, or nil on a phone that cannot run them.
-    static var shared: WashGPU? {
-        if let made { return made }
-        let built = WashGPU()
-        made = .some(built)
-        return built
+    static let shared: WashGPU? = WashGPU()
+
+    /// Builds the programs away from the main thread, once there is a song the player could open on,
+    /// so its first opening does not stop for them.
+    static func prepare() async {
+        await Task.detached(priority: .utility) { _ = shared }.value
+    }
+
+    static func clearCacheIfLoaded() {
+        if loadedFlag.value { shared?.clearCache() }
+    }
+
+    func clearCache() {
+        textureLock.withLock {
+            cachedTextures.removeAll()
+            cachedKeys.removeAll()
+        }
     }
 
     private init?() {
@@ -48,21 +63,37 @@ final class WashGPU: @unchecked Sendable {
         blurDown = down
         finalPass = final
         self.mesh = mesh
+        Self.loadedFlag.mark()
     }
 
-    /// A 512 square cover as a texture.
+    private final class LoadedFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flag = false
+        var value: Bool { lock.withLock { flag } }
+        func mark() { lock.withLock { flag = true } }
+    }
+
+    /// A 512 square cover as a texture. Uploaded directly from `0xFFRRGGBB` little-endian storage
+    /// (`[B, G, R, A]`) with no per-pixel copy loop, and cached briefly across player re-opens.
     func texture(_ cover: WashCover) -> MTLTexture? {
+        if let hit = textureLock.withLock({ cachedTextures[cover.key] }) { return hit }
         let side = WashSize
-        let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: side, height: side, mipmapped: false)
+        guard cover.pixels.count == side * side else { return nil }
+        let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
         description.usage = .shaderRead
         guard let texture = device.makeTexture(descriptor: description) else { return nil }
-        var bytes = [UInt8](repeating: 255, count: side * side * 4)
-        for (i, p) in cover.pixels.enumerated() {
-            bytes[i * 4] = UInt8((p >> 16) & 0xFF)
-            bytes[i * 4 + 1] = UInt8((p >> 8) & 0xFF)
-            bytes[i * 4 + 2] = UInt8(p & 0xFF)
+        cover.pixels.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: base, bytesPerRow: side * 4)
         }
-        texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: bytes, bytesPerRow: side * 4)
+        textureLock.withLock {
+            cachedTextures[cover.key] = texture
+            cachedKeys.removeAll { $0 == cover.key }
+            cachedKeys.append(cover.key)
+            while cachedKeys.count > 2 {
+                cachedTextures[cachedKeys.removeFirst()] = nil
+            }
+        }
         return texture
     }
 
@@ -230,6 +261,18 @@ final class MetalCanvas: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     var metal: CAMetalLayer { layer as! CAMetalLayer }
 
+    /// Whether anything of what is around this view shows. The screen takes no pictures from a
+    /// layer that is faded out, and once it holds every one, asking for the next stops the whole
+    /// app for up to a second; so nothing is drawn while the player is out of sight.
+    var isSeen: Bool {
+        var next = layer.superlayer
+        while let layer = next {
+            if layer.isHidden || (layer.presentation() ?? layer).opacity < 0.004 { return false }
+            next = layer.superlayer
+        }
+        return true
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let scale = window?.screen.scale ?? traitCollection.displayScale
@@ -247,6 +290,8 @@ struct WashInputs: Equatable {
     var fpsLimit: Int
     var speed: Float
     var moving: Bool
+    /// Whether music plays. Paused, the motion eases to a stop and nothing is drawn until it plays on.
+    var playing: Bool
     var focused: Bool
     var closing: Bool
     /// How much brighter than usual the wash is drawn.
@@ -254,7 +299,7 @@ struct WashInputs: Equatable {
 
     static func == (a: WashInputs, b: WashInputs) -> Bool {
         a.cover === b.cover && a.bpm == b.bpm && a.fpsLimit == b.fpsLimit && a.speed == b.speed && a.moving == b.moving
-            && a.focused == b.focused && a.closing == b.closing && a.gain == b.gain
+            && a.playing == b.playing && a.focused == b.focused && a.closing == b.closing && a.gain == b.gain
     }
 }
 
@@ -284,11 +329,20 @@ final class WashView: UIView {
     private var inputs: WashInputs?
     private var shownCover: WashCover?
     private var drawnFirst = false
+    /// A picture is owed since the last change, and drawn before the wash rests again.
+    private var owed = false
     private var openedAt = CACurrentMediaTime()
     private var closingAt: CFTimeInterval?
     private var fadeInFrom: CFTimeInterval?
     private var foreground = true
     private var watches: [NSObjectProtocol] = []
+    private var placement = [Float](repeating: 0, count: 6 * WashCopies.count)
+    private var uniforms = [Float](repeating: 0, count: 8 * 4 + 8 * 4 + 4)
+    private var screenUniforms = [Float](repeating: 0, count: 8)
+    private let compositePass = WashView.makePass()
+    private let acrossPass = WashView.makePass()
+    private let downPass = WashView.makePass()
+    private let finalPass = WashView.makePass()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -322,7 +376,9 @@ final class WashView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let resized = canvas.frame.size != bounds.size
         canvas.frame = bounds
+        if resized { wake() }
     }
 
     func update(_ next: WashInputs) {
@@ -345,15 +401,16 @@ final class WashView: UIView {
     private var lowPower: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     private func wake() {
-        guard foreground, link == nil, inputs != nil else { return }
+        owed = true
+        guard foreground, link == nil, let inputs else { return }
         let link = CADisplayLink(target: WashTarget(self), selector: #selector(WashTarget.tick(_:)))
         // The clock paces the wash itself; the range never caps the screen below what the rest
         // of the app asks for (the system picks one rate that suits every link).
-        let limit = Float(inputs?.fpsLimit ?? 60)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 120, preferred: limit)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 120, preferred: Float(inputs.fpsLimit))
         link.add(to: .main, forMode: .common)
         self.link = link
-        clock?.start(Int(link.timestamp * 1e9))
+        // A new link has no time of its own yet.
+        clock?.start(Int(CACurrentMediaTime() * 1e9), playing: inputs.playing)
     }
 
     private func pause() {
@@ -372,12 +429,13 @@ final class WashView: UIView {
         let now = link.timestamp
         let target = targetFps(inputs.focused ? .focused : .unfocused, inputs.fpsLimit, powerSave: lowPower)
         let nanos = Int(now * 1e9)
-        let due = clock.tick(nanos, target: target, bpm: inputs.bpm, speed: inputs.speed, moving: inputs.moving)
+        let due = clock.tick(nanos, target: target, bpm: inputs.bpm, speed: inputs.speed, moving: inputs.moving, playing: inputs.playing)
         let dollyMoving = closingAt != nil || now - openedAt < 0.85
-        if due || dollyMoving { draw(now) }
+        if due || dollyMoving || owed { if draw(now) { owed = false } }
         if !drawnFirst && now - openedAt > 1.5 { fadeIn(now) }
         updateFade(now)
-        if !clock.busy(inputs.moving) && !dollyMoving && fadeInFrom.map({ now - $0 > 0.5 }) != false { pause() }
+        let waits = owed && newTexture != nil
+        if !clock.busy(inputs.moving, playing: inputs.playing) && !dollyMoving && !waits && fadeInFrom.map({ now - $0 > 0.5 }) != false { pause() }
     }
 
     /// The way in and out: in over 0.8 s after 0.02 s, quick then settling; out over 0.5 s, slow
@@ -403,18 +461,18 @@ final class WashView: UIView {
         canvas.alpha = CGFloat(min(max((now - from) / 0.5, 0), 1))
     }
 
-    private func draw(_ now: CFTimeInterval) {
+    /// Draws one picture of the wash; false when it could not.
+    private func draw(_ now: CFTimeInterval) -> Bool {
         guard let gpu, let clock, let oldTexture, let newTexture, bounds.width > 0, bounds.height > 0,
+              !drawnFirst || canvas.isSeen,
               let drawable = canvas.metal.nextDrawable(), let buffer = gpu.queue.makeCommandBuffer()
-        else { return }
+        else { return false }
         if square == nil { square = gpu.square() }
         if blurred == nil { blurred = gpu.square() }
-        guard let square, let blurred else { return }
+        guard let square, let blurred else { return false }
         let motion = clock.motion
         let b = motion.breathing
-        var placement = [Float](repeating: 0, count: 6 * WashCopies.count)
         for (i, copy) in WashCopies.enumerated() { copyPlacement(copy, motion.time, motion.rotation, b, &placement, i * 6) }
-        var uniforms = [Float](repeating: 0, count: 8 * 4 + 8 * 4 + 4)
         for i in 0..<WashCopies.count {
             uniforms[i * 4] = placement[i * 6]
             uniforms[i * 4 + 1] = placement[i * 6 + 1]
@@ -426,19 +484,23 @@ final class WashView: UIView {
         uniforms[64] = motion.rotation
         uniforms[65] = motion.warpPhase
         uniforms[66] = clock.fade.mix
-        pass(buffer, gpu.composite, into: square) { encoder in
+        pass(buffer, compositePass, gpu.composite, into: square) { encoder in
             encoder.setFragmentTexture(oldTexture, index: 0)
             encoder.setFragmentTexture(newTexture, index: 1)
             encoder.setFragmentBytes(uniforms, length: uniforms.count * 4, index: 0)
         }
-        pass(buffer, gpu.blurAcross, into: blurred) { $0.setFragmentTexture(square, index: 0) }
-        pass(buffer, gpu.blurDown, into: square) { $0.setFragmentTexture(blurred, index: 0) }
+        pass(buffer, acrossPass, gpu.blurAcross, into: blurred) { $0.setFragmentTexture(square, index: 0) }
+        pass(buffer, downPass, gpu.blurDown, into: square) { $0.setFragmentTexture(blurred, index: 0) }
         let size = canvas.metal.drawableSize
-        let screen: [Float] = [Float(size.width), Float(size.height), motion.turn, 2 * b * dollyScale(dolly(now)), FinalGain * (inputs?.gain ?? 1),
-                               Float.random(in: 0..<64), 0, 0]
-        pass(buffer, gpu.finalPass, into: drawable.texture) { encoder in
+        screenUniforms[0] = Float(size.width)
+        screenUniforms[1] = Float(size.height)
+        screenUniforms[2] = motion.turn
+        screenUniforms[3] = 2 * b * dollyScale(dolly(now))
+        screenUniforms[4] = FinalGain * (inputs?.gain ?? 1)
+        screenUniforms[5] = Float.random(in: 0..<64)
+        pass(buffer, finalPass, gpu.finalPass, into: drawable.texture) { encoder in
             encoder.setFragmentTexture(square, index: 0)
-            encoder.setFragmentBytes(screen, length: screen.count * 4, index: 0)
+            encoder.setFragmentBytes(screenUniforms, length: screenUniforms.count * 4, index: 0)
         }
         buffer.present(drawable)
         buffer.commit()
@@ -446,14 +508,21 @@ final class WashView: UIView {
             drawnFirst = true
             fadeIn(now)
         }
+        return true
     }
 
-    private func pass(_ buffer: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, into target: MTLTexture,
-                      _ setUp: (MTLRenderCommandEncoder) -> Void) {
+    private static func makePass() -> MTLRenderPassDescriptor {
         let description = MTLRenderPassDescriptor()
-        description.colorAttachments[0].texture = target
         description.colorAttachments[0].loadAction = .dontCare
         description.colorAttachments[0].storeAction = .store
+        return description
+    }
+
+    private func pass(_ buffer: MTLCommandBuffer, _ description: MTLRenderPassDescriptor,
+                      _ pipeline: MTLRenderPipelineState, into target: MTLTexture,
+                      _ setUp: (MTLRenderCommandEncoder) -> Void) {
+        description.colorAttachments[0].texture = target
+        defer { description.colorAttachments[0].texture = nil }
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: description) else { return }
         encoder.setRenderPipelineState(pipeline)
         setUp(encoder)
@@ -610,7 +679,7 @@ final class MeshView: UIView {
     }
 
     private func draw(_ now: CFTimeInterval) {
-        guard let gpu, bounds.width > 0, colorTo.count == 4, let drawable = canvas.metal.nextDrawable(),
+        guard let gpu, bounds.width > 0, colorTo.count == 4, canvas.isSeen, let drawable = canvas.metal.nextDrawable(),
               let buffer = gpu.queue.makeCommandBuffer()
         else { return }
         let colors = shownColors(now)

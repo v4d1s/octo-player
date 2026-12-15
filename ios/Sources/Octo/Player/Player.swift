@@ -1072,13 +1072,15 @@ final class Player {
         }
     }
 
-    func addAutoplay(_ items: [QueueItem]) {
-        engine.add(items, at: engine.queue.count)
+    @discardableResult
+    func addAutoplay(_ items: [QueueItem]) -> Int {
+        engine.add(items, at: nil, trimPlayed: true)
     }
 
     /// More of a station's songs, at the end of the queue.
-    func addStationSongs(_ items: [QueueItem]) {
-        engine.add(items, at: engine.queue.count)
+    @discardableResult
+    func addStationSongs(_ items: [QueueItem]) -> Int {
+        engine.add(items, at: nil, trimPlayed: true)
     }
 
     /// Whether a station in the queue is being kept going, so Autoplay leaves it alone.
@@ -2008,15 +2010,15 @@ extension Player {
                 aliases.append(coverArt)
             }
             if let artwork = item.artwork, !artwork.isEmpty {
-                aliases.append(coverId(of: artwork) ?? artwork)
+                aliases.append(artwork)
             }
             addAlbum(item.song?.albumId)
             addAlbum(item.albumId)
         }
         if let store = data?.library.store,
            let copy = try? await store.serverCopy(sourceId, songId) {
-            if let cover = coverId(of: copy.artwork), !cover.isEmpty {
-                aliases.append(cover)
+            if let artwork = copy.artwork, !artwork.isEmpty {
+                aliases.append(artwork)
             }
             addAlbum(copy.albumId)
         }

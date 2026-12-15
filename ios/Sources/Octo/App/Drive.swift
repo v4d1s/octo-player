@@ -57,7 +57,8 @@ import UIKit
 ///   (see `KeychainProbe`)
 /// - `signin:STATE` opens the sign-in page in a sign-in page state, with sample values only:
 ///   `signin:new` (nothing filled in), `signin:filled` (a link filled it in), `signin:focused`,
-///   `signin:checking`, `signin:failed`, `signin:invite`, `signin:handover`, `signin:add`,
+///   `signin:checking`, `signin:failed`, `signin:http` (a bare home address), `signin:asks` (the
+///   question before plain http), `signin:invite`, `signin:handover`, `signin:add`,
 ///   `signin:plain`, `signin:authentik`, `signin:cloudflare`, `signin:saved`, `signin:https`,
 ///   `signin:join`, `signin:tall` (a sign-in page group taller than the screen at the largest text
 ///   sizes), each also as `STATE@end`, scrolled to the page's end, and `signin:key` (Add a server
@@ -116,7 +117,7 @@ enum Drive {
                 let pool = player.queue.isEmpty ? (1...6).map { Song(id: "sample-\($0)", title: "Song \($0)") } : player.queue
                 let selection = SongSelection()
                 let target = SelectionTarget(selection: selection)
-                target.list = pool.map { Pickable($0) }
+                target.source = PickList(keys: pool.map(\.id)) { pool.map { Pickable($0) } }
                 selectionBar.attach(target)
                 for song in pool.prefix(max(1, Int(value) ?? 2)) {
                     if selection.active { selection.toggle(song.id) } else { selection.start(song.id) }
@@ -341,6 +342,14 @@ enum GatewayDrive {
             sample = { model in
                 filled(model)
                 model.error = SignInWords.wrongPassword
+            }
+        case "http":
+            // A server at home, typed as its bare address.
+            sample = { model in model.rest = "192.168.1.50:5274" }
+        case "asks":
+            sample = { model in
+                filled(model)
+                model.driveSampleAsksForPlain()
             }
         case "invite":
             sample = { model in

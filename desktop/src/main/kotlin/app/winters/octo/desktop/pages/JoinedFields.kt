@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -21,6 +20,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -30,9 +31,7 @@ import androidx.compose.ui.unit.dp
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.design.Corner
 import app.winters.octo.design.FocusRing
-import app.winters.octo.design.Glyph
 import app.winters.octo.design.HorizonType
-import app.winters.octo.design.IconSize
 import app.winters.octo.design.JoinedField
 import app.winters.octo.design.JoinedRow
 import app.winters.octo.design.OctoColors
@@ -40,11 +39,13 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoSwitch
 import app.winters.octo.design.OctoTooltip
 import app.winters.octo.design.ProgressRing
+import app.winters.octo.design.SchemeWord
 import app.winters.octo.design.Space
 import app.winters.octo.design.SwitchSize
 import app.winters.octo.design.Txt
 import app.winters.octo.design.crispPainter
 import app.winters.octo.design.hoverLift
+import app.winters.octo.subsonic.Scheme
 
 // The joined rows every sign-in form is made of, in the page's panel and in
 // a sheet's card: a field, what a hand-over is doing, and the remember
@@ -78,7 +79,7 @@ internal fun JoinedFieldRow(
     onChange: (String) -> Unit,
     placeholder: String = "",
     secret: Boolean = false,
-    leading: (@Composable () -> Unit)? = null,
+    after: (@Composable () -> Unit)? = null,
     onSubmit: () -> Unit,
     focus: FocusRequester? = null,
     readOnly: Boolean = false,
@@ -100,7 +101,7 @@ internal fun JoinedFieldRow(
         secret = secret,
         tag = if (optional) ({ OptionalTag() }) else null,
         detail = detail,
-        leading = leading,
+        after = after,
         onSubmit = onSubmit,
         focusRequester = focus,
         readOnly = readOnly,
@@ -139,28 +140,24 @@ internal fun JoinedSwitchRow(title: String, description: String, on: Boolean, ch
     }
 }
 
-// The scheme before the address: a lock and "https://", or an open lock and
-// "http://", in quieter words, so the address reads whole. A click switches
-// between them. Not `enabled`, it only shows the scheme.
+// The scheme of a typed address, at its line's end (see SchemeWord). A click
+// switches between https and http. Not `enabled`, it only shows the scheme.
 @Composable
-internal fun JoinedScheme(prefix: String, onClick: () -> Unit, enabled: Boolean = true) {
-    val shape = RoundedCornerShape(6.dp)
-    val secure = prefix == "https://"
-    val other = if (secure) "http://" else "https://"
-    OctoTooltip("Switch to $other") {
-        Row(
-            Modifier
+internal fun JoinedScheme(address: String, scheme: Scheme, onClick: () -> Unit, enabled: Boolean = true) {
+    if (address.isBlank()) return
+    val secure = scheme == Scheme.Https
+    val says = if (secure) "Encrypted, https. Switch to http" else "Not encrypted, http. Switch to https"
+    OctoTooltip(if (secure) "Switch to http" else "Switch to https") {
+        SchemeWord(
+            scheme.word,
+            carets = crispPainter(OctoIcons.UpDown),
+            changes = enabled,
+            press = Modifier
                 .focusProperties { canFocus = false }
-                .hoverLift(shape, clickable = enabled)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = "Switch to $other" }
-                .padding(end = 1.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Glyph(if (secure) OctoIcons.Lock else OctoIcons.LockOpen, size = IconSize.Table, tint = if (secure) OctoColors.Accent else OctoColors.TextMuted)
-            Txt(prefix, HorizonType.value, OctoColors.TextMuted, control = true)
-        }
+                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                .clickable(enabled = enabled, interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = says },
+        )
     }
 }
 

@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.winters.octo.desktop.AppState
@@ -151,7 +152,7 @@ fun ColumnScope.SongMenu(
     var start by remember { mutableStateOf<Playlist?>(null) }
     if (songs.isEmpty()) return
     val one = songs.singleOrNull()
-    val artists = one?.linkedArtists().orEmpty()
+    val artists = remember(one) { one?.linkedArtists().orEmpty() }
     val connection = remember { app.connection }
     val openArtist: (ArtistRef) -> Unit = {
         if (connection === app.connection) app.navigator.go(Page.Artist(it.id, it.name))
@@ -189,7 +190,6 @@ fun ColumnScope.SongMenu(
                 songs.size,
                 place,
                 outside,
-                canOpenArtist = artists.canOpenArtist(),
                 ownsPlaylist = access?.remove == true,
                 movesInPlaylist = access?.reorder == true,
                 lastPlaylist = last != null,
@@ -210,6 +210,8 @@ fun ColumnScope.SongMenu(
                 canMoveToTrash = adminManage,
                 outsideAdd = family.add,
                 savesOutside = saves,
+                canOpenOutsideAlbum = !one?.album.isNullOrBlank() && !one?.albumId.isNullOrEmpty(),
+                canOpenOutsideArtist = artists.canOpenArtist(),
             ).forEachIndexed { index, group ->
                 if (index > 0) MenuSeparator()
                 group.forEach { action ->
@@ -280,7 +282,7 @@ fun ColumnScope.SongMenu(
                         SongAction.GoToAlbum -> MenuRow(label, { one?.albumId?.let { app.navigator.go(Page.Album(it)) }; close() }, OctoIcons.Album, enabled = !one?.albumId.isNullOrEmpty())
                         SongAction.GoToArtist -> MenuRow(label, {
                             if (artists.size > 1) page = MenuPage.Artists else artists.singleOrNull()?.let(openArtist)
-                        }, OctoIcons.Artist, more = artists.size > 1)
+                        }, OctoIcons.Artist, enabled = artists.canOpenArtist(), more = artists.size > 1)
                         SongAction.ShowInFolder -> MenuRow(label, { one?.parent?.let { app.navigator.go(Page.Folder(it, "", focus = one.id)) }; close() }, OctoIcons.Folder)
                         SongAction.Details -> MenuRow(label, { app.showInfo(one); close() }, OctoIcons.Info)
                         SongAction.FixSong -> MenuRow(label, {
@@ -657,7 +659,10 @@ internal fun Question(words: String, detail: String? = null) {
 @Composable
 internal fun NameField(value: String, onChange: (String) -> Unit, placeholder: String, action: String, save: () -> Unit, cancel: () -> Unit) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { focus.requestFocus() }
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.L, vertical = Space.S), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
         GlassField(value, onChange, Modifier.weight(1f), placeholder = placeholder, focusRequester = focus, onSubmit = save, onEscape = cancel)
         GlazeCapsule(null, action, save, lit = true, enabled = value.isNotBlank())

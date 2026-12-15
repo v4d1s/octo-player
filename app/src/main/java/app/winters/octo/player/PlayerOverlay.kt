@@ -1,7 +1,5 @@
 package app.winters.octo.player
 
-import androidx.navigation3.runtime.NavKey
-import app.winters.octo.ui.menu.songArtistAction
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
@@ -87,6 +85,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -110,6 +109,7 @@ import app.winters.octo.theme.BarWish
 import app.winters.octo.theme.LocalBarRequest
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.runtime.NavKey
 import androidx.media3.common.Player
 import app.winters.octo.ui.common.SongTitle
 import androidx.compose.runtime.produceState
@@ -133,6 +133,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import coil3.compose.AsyncImage
 import app.winters.octo.catalog.isFind
+import app.winters.octo.ui.nav.AlbumRoute
+import app.winters.octo.ui.menu.songArtistAction
+import app.winters.octo.ui.nav.OnlineSongLinks
 import app.winters.octo.design.AccentFill
 import app.winters.octo.design.artworkRim
 import app.winters.octo.design.GlassPopup
@@ -167,6 +170,7 @@ import app.winters.octo.design.LocalGlassBackdrop
 import app.winters.octo.player.immersive.isDarkInk
 import app.winters.octo.player.immersive.mutedInk
 import app.winters.octo.ui.common.Artwork
+import app.winters.octo.ui.common.ArtworkCoverBox
 import app.winters.octo.ui.common.AxisDrag
 import app.winters.octo.ui.common.SwipeSkip
 import app.winters.octo.ui.common.detectAxisDrags
@@ -193,6 +197,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // The full player. It opens over everything, with the artwork flying in
 // from the bar, and closes on back or by pulling it down. A screen reader
@@ -206,8 +211,7 @@ import kotlin.math.abs
 fun AnimatedVisibilityScope.PlayerOverlay(
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (NavKey) -> Unit,
-    onOpenAlbum: (String) -> Unit,
+    onOpen: (NavKey) -> Unit,
     backdrop: HazeState = rememberHazeState(),
     onCovers: (Boolean) -> Unit = {},
     model: PlayerViewModel = hiltViewModel(),
@@ -250,9 +254,9 @@ fun AnimatedVisibilityScope.PlayerOverlay(
     val close by rememberUpdatedState(onClose)
     val scope = rememberCoroutineScope()
     // How far the player has been pulled down, in pixels.
-    var pull by remember { mutableFloatStateOf(0f) }
+    val pullState = remember { mutableFloatStateOf(0f) }
     // Loops play only while the player is fully open and not pulled.
-    val resting by remember { derivedStateOf { pull == 0f } }
+    val resting by remember { derivedStateOf { pullState.floatValue == 0f } }
     val open = resting && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible
     val lyricsOpen = lyricsWanted && now.live == null
     // With the tall loop showing, the cover's place stays empty once the
@@ -283,78 +287,99 @@ fun AnimatedVisibilityScope.PlayerOverlay(
     LightOnDarkBars(darkIcons = inkWanted.isDarkInk, darkStatus = (topInk ?: inkWanted).isDarkInk)
     // The display rate what moves needs, handed back on close.
     val phoneCalm = rememberSystemReduceMotion()
+    val calm = prefs.reduceMotion || phoneCalm
     val powerSave = rememberPowerSave()
     val refreshNeed = playerRefreshNeed(
         playing = now.isPlaying,
         lyricsShown = lyricsWanted && now.live == null,
-        calm = prefs.reduceMotion || phoneCalm,
+        calm = calm,
         powerSave = powerSave,
         movingBackgroundFps = movingBackgroundFps(prefs, Build.VERSION.SDK_INT, now.isPlaying),
     )
     RequestDisplayRate(refreshNeed)
 
-    BoxWithConstraints(Modifier.fillMaxSize().displayRateModifier(refreshNeed)) {
-        val cap = constraints.maxHeight * 0.45f
-        val pulled = (pull / cap).coerceIn(0f, 1f)
-        // Told as part of this frame, so a pull shows the page under it on
-        // the frame the player first moves.
-        val covers = pull == 0f &&
-            transition.currentState == EnterExitState.Visible &&
-            transition.targetState == EnterExitState.Visible
-        val report by rememberUpdatedState(onCovers)
-        SideEffect { report(covers) }
-        DisposableEffect(Unit) { onDispose { report(false) } }
-        // Fully rounded a fifth of the way down.
-        val corner = 28.dp * (pulled * 5f).coerceAtMost(1f)
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height.toFloat().coerceAtLeast(1f)
+    val seekSync = remember { SeekSync() }
+    ReportCovers(
+        covers = {
+            pullState.floatValue == 0f &&
+                transition.currentState == EnterExitState.Visible &&
+                transition.targetState == EnterExitState.Visible
+        },
+        onCovers = onCovers,
+    )
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .displayRateModifier(refreshNeed)
+            .onSizeChanged { containerHeightPx = it.height.toFloat() },
+    ) {
+        var settleJob: Job? = null
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
-                    // Let go past this, holding still, and the player closes.
-                    val farEnough = cap * 0.5f
+                .pointerInput(calm) {
                     val fling = 1_200.dp.toPx()
                     // Any upward movement at release faster than this is a change
                     // of mind: the player settles back.
                     val backUp = 150.dp.toPx()
                     awaitEachGesture {
+                        val heightPx = if (containerHeightPx > 0f) containerHeightPx else windowHeightPx
+                        val cap = (heightPx * 0.45f).coerceAtLeast(1f)
+                        val farEnough = cap * 0.5f
                         // A pull down from anywhere closes the player. The sliders
                         // keep their sideways drags: whichever way the finger
                         // clearly moves first wins, and only downward counts here.
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        settleJob?.cancel()
+                        settleJob = null
                         val tracker = VelocityTracker()
                         tracker.addPosition(down.uptimeMillis, down.position)
                         val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
                             if (over > 0f) {
                                 change.consume()
-                                pull = (over * 0.82f).coerceIn(0f, cap)
+                                pullState.floatValue = (over * 0.82f).coerceIn(0f, cap)
                             }
                         } ?: return@awaitEachGesture
-                        verticalDrag(start.id) { change ->
+                        val finished = verticalDrag(start.id) { change ->
                             tracker.addPosition(change.uptimeMillis, change.position)
                             // A little resistance, so the sheet feels weighted.
-                            pull = (pull + change.positionChange().y * 0.82f).coerceIn(0f, cap)
+                            pullState.floatValue = (pullState.floatValue + change.positionChange().y * 0.82f).coerceIn(0f, cap)
                             change.consume()
                         }
                         // Nothing is decided until the finger lifts: a flick down
                         // closes, moving back up keeps it open, and otherwise it
-                        // closes only if pulled well down.
+                        // closes only if pulled well down. Cancelled gestures
+                        // always settle back open.
                         val speed = tracker.calculateVelocity().y
-                        val closing = speed > fling || (speed > -backUp && pull > farEnough)
+                        val closing = finished && (speed > fling || (speed > -backUp && pullState.floatValue > farEnough))
                         if (closing) {
                             close()
+                        } else if (calm) {
+                            pullState.floatValue = 0f
                         } else {
-                            scope.launch { animate(pull, 0f, animationSpec = spring(0.8f, 400f)) { value, _ -> pull = value } }
+                            settleJob = scope.launch {
+                                animate(pullState.floatValue, 0f, animationSpec = spring(0.8f, 400f)) { value, _ ->
+                                    pullState.floatValue = value
+                                }
+                            }
                         }
                     }
                 }
                 // After the gesture in this chain, so the finger is tracked on the
                 // screen rather than on the moving player.
                 .graphicsLayer {
-                    translationY = pull
+                    val p = pullState.floatValue
+                    val heightPx = if (containerHeightPx > 0f) containerHeightPx else windowHeightPx
+                    val cap = (heightPx * 0.45f).coerceAtLeast(1f)
+                    val pulled = (p / cap).coerceIn(0f, 1f)
+                    translationY = p
                     scaleX = 1f - 0.06f * pulled
                     scaleY = 1f - 0.06f * pulled
-                    shape = RoundedCornerShape(corner)
-                    clip = pull > 0f
+                    shape = PlayerPullShapes[(28f * (pulled * 5f).coerceAtMost(1f)).roundToInt().coerceIn(0, 28)]
+                    clip = p > 0f
                 }
                 .background(base),
         ) {
@@ -379,6 +404,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
                 LocalHaze provides backdrop,
                 LocalContentColor provides ink,
                 LocalFrameTicker provides ticker,
+                LocalSeekSync provides seekSync,
                 LocalTitleIconAlpha provides colors.quiet,
                 LocalGlassBackdrop provides glass,
                 LocalPlayerLoop provides loopState,
@@ -388,8 +414,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
                     model,
                     artModifier,
                     onClose,
-                    onOpenArtist,
-                    onOpenAlbum,
+                    onOpen,
                     onOpenQueue = { showQueue = true },
                     onOpenRadioMix = { showRadioMix = true },
                     onOpenSleep = {
@@ -408,9 +433,9 @@ fun AnimatedVisibilityScope.PlayerOverlay(
             model,
             now.shuffle,
             visible = showQueue,
-            onOpenArtist = onOpenArtist,
             onDismiss = { showQueue = false },
             backdrop = backdrop,
+            onOpen = onOpen,
             onOpenRadioMix = { showRadioMix = true },
         )
         LyricsChooserPanel(
@@ -457,8 +482,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
     model: PlayerViewModel,
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (NavKey) -> Unit,
-    onOpenAlbum: (String) -> Unit,
+    onOpen: (NavKey) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
@@ -475,10 +499,10 @@ private fun AnimatedVisibilityScope.PlayerContent(
     val player = this
     val topInk = LocalPlayerLoop.current.topInk
     val header: @Composable () -> Unit = {
-        CompositionLocalProvider(LocalContentColor provides (topInk ?: LocalContentColor.current)) { TopLine(now, model, onClose, onOpenAlbum) }
+        CompositionLocalProvider(LocalContentColor provides (topInk ?: LocalContentColor.current)) { TopLine(now, model, onClose, onOpen) }
     }
     val controls: @Composable (Boolean) -> Unit = { roomy ->
-        with(player) { Controls(now, model, lyricsOpen, onClose, onOpenArtist, onOpenQueue, onOpenRadioMix, onOpenSleep, onOpenSpeed, roomy) }
+        with(player) { Controls(now, model, calm, lyricsOpen, onClose, onOpen, onOpenQueue, onOpenRadioMix, onOpenSleep, onOpenSpeed, roomy) }
     }
     val lyricsBar: @Composable () -> Unit = { LyricsBar(now, model, onChooseLyrics, onClose, Modifier.bleed(LyricsBarBleed)) }
     BoxWithConstraints(
@@ -546,7 +570,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
                     UprightPlayer(
                         now, model, calm, folded = lyricsOpen, shown = { shown },
                         header = header, artModifier = artModifier,
-                        onClose = onClose, onOpenArtist = onOpenArtist, onOpenQueue = onOpenQueue, onOpenRadioMix = onOpenRadioMix, onOpenSleep = onOpenSleep, onOpenSpeed = onOpenSpeed,
+                        onClose = onClose, onOpen = onOpen, onOpenQueue = onOpenQueue, onOpenRadioMix = onOpenRadioMix, onOpenSleep = onOpenSleep, onOpenSpeed = onOpenSpeed,
                     )
                 }
                 AnimatedVisibility(
@@ -625,17 +649,19 @@ private fun TopLine(
     now: NowPlaying,
     model: PlayerViewModel,
     onClose: () -> Unit,
-    onOpenAlbum: (String) -> Unit,
+    onOpen: (NavKey) -> Unit,
 ) {
     Box(
         Modifier.fillMaxWidth().height(TopLineHeight),
         contentAlignment = Alignment.Center,
     ) {
-        val album by model.albumLabel.collectAsStateWithLifecycle()
+        val libraryAlbum by model.albumLabel.collectAsStateWithLifecycle()
+        val links by model.nowOnlineLinks.collectAsStateWithLifecycle()
+        val online = links?.takeIf { it.trackId == now.trackId }
+        val find = now.trackId?.let(::isFind) == true
+        val route: NavKey? = if (find) online?.album else now.albumId?.takeIf(String::isNotEmpty)?.let(::AlbumRoute)
+        val album = if (find) online?.takeIf { it.album != null }?.albumName?.ifBlank { "Open album" } else libraryAlbum
         album?.let {
-            // The name shows only for an album in the library, so there is
-            // always a page to open.
-            val albumId = now.albumId?.takeIf { id -> id.isNotEmpty() && now.trackId?.let(::isFind) != true }
             // Over a tall loop's top, in full ink with a soft shadow, as
             // nothing shades the loop there.
             val overLoop = LocalPlayerLoop.current.topInk != null
@@ -649,12 +675,12 @@ private fun TopLine(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .clickable(
-                        enabled = albumId != null,
+                        enabled = route != null,
                         interactionSource = null,
                         indication = null,
                         role = Role.Button,
                         onClickLabel = "Open album",
-                    ) { albumId?.let(onOpenAlbum) }
+                    ) { route?.let(onOpen) }
                     .closesPlayer(onClose)
                     .padding(vertical = 8.dp),
             )
@@ -730,12 +756,13 @@ private fun AnimatedVisibilityScope.ArtStage(
                 // the screen rather than on the moving artwork.
                 .graphicsLayer {
                     translationX = swipe
-                    alpha = (1f - fold) * (1f - 0.5f * (abs(swipe) / (width * 0.5f)).coerceAtMost(1f)) * (1f - loop.coverAway())
+                    val swipeFade = if (width > 0f) 1f - 0.5f * (abs(swipe) / (width * 0.5f)).coerceAtMost(1f) else 1f
+                    alpha = (1f - fold) * swipeFade * (1f - loop.coverAway())
                     scaleX = 1f - 0.08f * fold
                     scaleY = 1f - 0.08f * fold
                 },
         ) {
-            PlayerArt(now.artwork, side, now.isPlaying, artModifier, loop.square, loop.play)
+            PlayerArt(now.artwork, side, now.isPlaying, calm, artModifier, loop.square, loop.play)
         }
     }
 }
@@ -769,9 +796,10 @@ private suspend fun settleSwipe(
 private fun AnimatedVisibilityScope.Controls(
     now: NowPlaying,
     model: PlayerViewModel,
+    calm: Boolean,
     lyricsOpen: Boolean,
     onClose: () -> Unit,
-    onOpenArtist: (NavKey) -> Unit,
+    onOpen: (NavKey) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
@@ -779,12 +807,12 @@ private fun AnimatedVisibilityScope.Controls(
     roomy: Boolean,
 ) {
     val gap = if (roomy) 12.dp else 4.dp
-    Column(Modifier.then(risesIn())) {
-        TitleRow(now, model, onClose, onOpenArtist)
+    Column(Modifier.then(risesIn(calm))) {
+        TitleRow(now, model, onClose, onOpen)
         Spacer(Modifier.height(BarGap))
         BarBlock(now, model, onOpenSpeed)
         Spacer(Modifier.height(gap))
-        Transport(now, model)
+        Transport(now, model, calm)
         if (roomy) {
             Spacer(Modifier.height(8.dp))
             Volume(model)
@@ -810,13 +838,13 @@ private fun AnimatedVisibilityScope.UprightPlayer(
     header: @Composable () -> Unit,
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (NavKey) -> Unit,
+    onOpen: (NavKey) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
     onOpenSpeed: () -> Unit,
 ) {
-    val look = risesIn()
+    val look = risesIn(calm)
         .graphicsLayer { alpha = shown() }
         .then(if (folded) Modifier.clearAndSetSemantics { }.pointerInput(Unit) { swallowTouches() } else Modifier)
     RhythmColumn(Modifier.fillMaxSize()) {
@@ -824,9 +852,9 @@ private fun AnimatedVisibilityScope.UprightPlayer(
         ArtStage(now, model, folded = folded, calm = calm, maxSide = Dp.Infinity, modifier = Modifier, artModifier = artModifier)
         // Folded away under the lyrics, a long name rests rather than
         // scrolling unseen.
-        Box(look) { TitleRow(now, model, onClose, onOpenArtist, scrolls = !folded) }
+        Box(look) { TitleRow(now, model, onClose, onOpen, scrolls = !folded) }
         Box(look) { BarBlock(now, model, onOpenSpeed) }
-        Box(look) { Transport(now, model) }
+        Box(look) { Transport(now, model, calm) }
         Box(look) { Volume(model) }
         Box(look) { SwitchRow(now, model, false, onOpenQueue, onOpenRadioMix, onOpenSleep) }
     }
@@ -882,10 +910,26 @@ private const val RHYTHM_VOLUME_AT = 3
 // The room between the song's name and its bar, sideways.
 private val BarGap = 10.dp
 
+@Composable
+internal fun ReportCovers(covers: () -> Boolean, onCovers: (Boolean) -> Unit) {
+    val report by rememberUpdatedState(onCovers)
+    var last by remember { mutableStateOf<Boolean?>(null) }
+    val nowCovers by remember { derivedStateOf(covers) }
+    val covered = nowCovers
+    SideEffect {
+        if (last != covered) {
+            last = covered
+            report(covered)
+        }
+    }
+    DisposableEffect(Unit) { onDispose { report(false) } }
+}
+
 // The rise and fade the controls come in with as the player opens.
 @Composable
-private fun AnimatedVisibilityScope.risesIn(): Modifier {
+private fun AnimatedVisibilityScope.risesIn(calm: Boolean): Modifier {
     val density = LocalDensity.current
+    if (calm) return Modifier
     return Modifier.animateEnterExit(
         enter = slideInVertically(spring(0.68f, 400f, IntOffset.VisibilityThreshold)) {
             with(density) { 28.dp.roundToPx() }
@@ -898,11 +942,12 @@ private fun AnimatedVisibilityScope.risesIn(): Modifier {
 // kept the same height whether it has one or not (and for a station), so
 // the player's blocks keep their places from song to song.
 @Composable
-private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Unit, onOpenArtist: (NavKey) -> Unit, scrolls: Boolean = true) {
+private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Unit, onOpen: (NavKey) -> Unit, scrolls: Boolean = true) {
     Column(Modifier.fillMaxWidth()) {
         val live = now.live
         val liveModel: LivePlayerViewModel? = if (live != null) hiltViewModel() else null
         val calm = model.prefs.collectAsStateWithLifecycle().value.reduceMotion || rememberSystemReduceMotion()
+        val links by model.nowOnlineLinks.collectAsStateWithLifecycle()
         // The buttons sit on the middle of the name's capitals, the same for a
         // song and a station, their icons sized from those capitals.
         val capHeight = rememberCapHeightPx(TitleStyle)
@@ -915,7 +960,7 @@ private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Uni
                 titleBaseline = titleBaseline,
                 icons = icons,
                 sideMargin = PlayerSideMargin,
-                title = { TitleBlock(now, calm || !scrolls, onOpenArtist, onClose) },
+                title = { TitleBlock(now, calm || !scrolls, links, onOpen, onClose) },
             ) {
                 if (live != null && liveModel != null) {
                     LiveSongButtons(live, liveModel, calm = calm)
@@ -1094,16 +1139,20 @@ private fun AnimatedVisibilityScope.PlayerArt(
     ref: String?,
     side: Dp,
     playing: Boolean,
+    calm: Boolean,
     artModifier: Modifier,
     loop: AnimatedClip? = null,
     loopPlay: LoopPlay = LoopPlay.StillOnly,
 ) {
-    val corner by transition.animateInt(label = "art corners") {
+    val corner by transition.animateInt(
+        transitionSpec = { if (calm) snap() else spring() },
+        label = "art corners",
+    ) {
         if (it == EnterExitState.Visible) PlayerArtCorner else 50
     }
     val scale by animateFloatAsState(
         if (playing) 1f else 0.84f,
-        spring(dampingRatio = 0.6f, stiffness = 300f),
+        if (calm) snap() else spring(dampingRatio = 0.6f, stiffness = 300f),
         label = "art size",
     )
     val shape = RoundedCornerShape(percent = corner)
@@ -1145,10 +1194,10 @@ private val LocalPlayerLoop = compositionLocalOf { PlayerLoopState(null, LoopPla
 // The song's cover filling the player, for a tall loop with no still.
 @Composable
 private fun CoverFill(ref: String?) {
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Artwork(ref, maxOf(maxWidth, maxHeight), shape = RectangleShape)
-    }
+    ArtworkCoverBox(ref, Modifier.fillMaxSize(), shape = RectangleShape, rim = false)
 }
+
+private val PlayerPullShapes = Array(29) { RoundedCornerShape(it.dp) }
 
 // How strong the artist line under the full player's title is.
 private const val ArtistLineAlpha = 0.72f
@@ -1158,14 +1207,14 @@ private const val ArtistLineAlpha = 0.72f
 // either line too long fades out at its end. The name also carries Close
 // player for a screen reader.
 @Composable
-private fun TitleBlock(now: NowPlaying, calm: Boolean, onOpenArtist: (NavKey) -> Unit, onClose: () -> Unit) {
+private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, onOpen: (NavKey) -> Unit, onClose: () -> Unit) {
     AnimatedContent(
         targetState = now,
         contentKey = { it.trackId },
         transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
         label = "song title",
     ) { song ->
-        val openArtist = songArtistAction(song.trackId, onOpen = onOpenArtist)
+        val openArtist = songArtistAction(song.trackId, links, onOpen = onOpen)
         Column(Modifier.fillMaxWidth()) {
             // A long title scrolls; the "E" stays put after it.
             SongTitle(
@@ -1273,8 +1322,14 @@ private fun LikeButton(liked: Boolean, onToggle: () -> Unit) {
 @Composable
 private fun Progress(now: NowPlaying, model: PlayerViewModel, onOpenSpeed: () -> Unit) {
     val prefs by model.prefs.collectAsStateWithLifecycle()
+    val songKey = now.entryId ?: now.trackId
     // The line is never wider than the window.
-    val position = rememberPositionMs(now, model::positionMs, lengthPx = LocalWindowInfo.current.containerSize.width.toFloat())
+    val position = rememberPositionMs(
+        now,
+        model::positionMs,
+        lengthPx = LocalWindowInfo.current.containerSize.width.toFloat(),
+        timeEvents = model.timeEvents,
+    )
     val duration = now.durationMs.coerceAtLeast(0)
     // The line moves on each half pixel, but the times only change once a
     // second, so only they recompose, and only then.
@@ -1291,24 +1346,48 @@ private fun Progress(now: NowPlaying, model: PlayerViewModel, onOpenSpeed: () ->
         },
         color = LocalContentColor.current,
         trackColor = LocalContentColor.current.copy(alpha = 0.24f),
+        resetKey = songKey,
+        touchHeight = 40.dp,
     )
-    Box(Modifier.fillMaxWidth().heightIn(min = TimesRoom).offset(y = (-8).dp)) {
-        Text(playedSeconds.asClock(), style = times, color = mutedInk, modifier = Modifier.align(Alignment.CenterStart))
-        Row(
-            Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    Layout(
+        content = {
+            Text(playedSeconds.asClock(), style = times, color = mutedInk)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // The speed, only while it is not normal. A tap opens its sheet,
+                // anchored away from QualityBadge expansion so it never shifts.
+                if (prefs.speed != 1f) SpeedMark(prefs.speed, onOpenSpeed)
+                Text(
+                    "-" + ((duration / 1000).toInt() - playedSeconds).coerceAtLeast(0).asClock(),
+                    style = times,
+                    color = mutedInk,
+                )
+            }
             now.quality?.let { QualityBadge(it, Modifier) }
-            // The speed, only while it is not normal. A tap opens its sheet.
-            if (prefs.speed != 1f) SpeedMark(prefs.speed, onOpenSpeed)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val start = measurables[0].measure(loose)
+        val end = measurables[1].measure(loose)
+        val gapPad = 8.dp.roundToPx()
+        val maxCenterW = (constraints.maxWidth - start.width - end.width - gapPad * 2).coerceAtLeast(1)
+        val badge = measurables.getOrNull(2)?.measure(loose.copy(maxWidth = maxCenterW))
+        val minH = 32.dp.roundToPx()
+        val h = maxOf(minH, start.height, end.height, badge?.height ?: 0)
+        val w = constraints.maxWidth
+        layout(w, h) {
+            start.placeRelative(0, (h - start.height) / 2)
+            end.placeRelative(w - end.width, (h - end.height) / 2)
+            badge?.let {
+                val minX = start.width + gapPad
+                val maxX = (w - end.width - gapPad - it.width).coerceAtLeast(minX)
+                val x = ((w - it.width) / 2).coerceIn(minX, maxX)
+                it.placeRelative(x, (h - it.height) / 2)
+            }
         }
-        Text(
-            "-" + ((duration / 1000).toInt() - playedSeconds).coerceAtLeast(0).asClock(),
-            style = times,
-            color = mutedInk,
-            modifier = Modifier.align(Alignment.CenterEnd),
-        )
     }
 }
 
@@ -1325,33 +1404,39 @@ private fun QualityBadge(quality: AudioQuality, modifier: Modifier) {
             open = false
         }
     }
-    Glaze(
+    Box(
         modifier
-            .height(24.dp)
+            .heightIn(min = 32.dp)
             .clickable(interactionSource = null, indication = null, role = Role.Button) { open = !open }
             .clearAndSetSemantics { contentDescription = "${quality.label}, ${quality.full}" },
-        backdrop = LocalHaze.current,
-        film = GlazeClearFilm,
-        picture = LocalGlassBackdrop.current,
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            Modifier.animateContentSize(spring(0.8f, 400f)).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Glaze(
+            Modifier.height(24.dp),
+            backdrop = LocalHaze.current,
+            film = GlazeClearFilm,
+            picture = LocalGlassBackdrop.current,
         ) {
-            if (quality.lossless) {
-                Icon(
-                    painterResource(OctoIcons.Lossless),
-                    contentDescription = null,
-                    tint = LocalContentColor.current,
-                    modifier = Modifier.padding(end = 5.dp).size(13.dp),
+            Row(
+                Modifier.animateContentSize(spring(0.8f, 400f)).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (quality.lossless) {
+                    Icon(
+                        painterResource(OctoIcons.Lossless),
+                        contentDescription = null,
+                        tint = LocalContentColor.current,
+                        modifier = Modifier.padding(end = 5.dp).size(13.dp),
+                    )
+                }
+                Text(
+                    if (open) quality.full else quality.label.uppercase(),
+                    style = if (open) BadgeDetail else BadgeLabel,
+                    color = LocalContentColor.current,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                if (open) quality.full else quality.label.uppercase(),
-                style = if (open) BadgeDetail else BadgeLabel,
-                color = LocalContentColor.current,
-                maxLines = 1,
-            )
         }
     }
 }
@@ -1359,23 +1444,28 @@ private fun QualityBadge(quality: AudioQuality, modifier: Modifier) {
 // A small "1.25x" beside the quality label while music plays at another speed.
 @Composable
 private fun SpeedMark(speed: Float, onClick: () -> Unit) {
-    Text(
-        speedLabel(speed),
-        style = BadgeLabel.copy(fontFeatureSettings = "tnum", letterSpacing = 0.sp),
-        color = LocalContentColor.current,
-        maxLines = 1,
-        modifier = Modifier
+    Box(
+        Modifier
+            .heightIn(min = 32.dp)
             .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .padding(horizontal = 6.dp)
             .semantics { contentDescription = "Playback speed ${speedLabel(speed)}" },
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            speedLabel(speed),
+            style = BadgeLabel.copy(fontFeatureSettings = "tnum", letterSpacing = 0.sp),
+            color = LocalContentColor.current,
+            maxLines = 1,
+        )
+    }
 }
 
 private val BadgeLabel = OctoType.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
 private val BadgeDetail = OctoType.caption.copy(fontSize = 11.sp)
 
 @Composable
-private fun Transport(now: NowPlaying, model: PlayerViewModel) {
+private fun Transport(now: NowPlaying, model: PlayerViewModel, calm: Boolean) {
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1387,26 +1477,28 @@ private fun Transport(now: NowPlaying, model: PlayerViewModel) {
             // station, while there are others in its list, up to its ends.
             val lineup = live.lineup
             if (lineup.shows) {
-                TransportButton(OctoIcons.Previous, "Previous station", 44.dp, model::previous, nudge = (-8).dp, enabled = lineup.hasPrevious)
+                TransportButton(OctoIcons.Previous, "Previous station", 44.dp, model::previous, nudge = (-8).dp, enabled = lineup.hasPrevious, calm = calm)
             }
             TransportButton(
                 if (now.playWhenReady) LiveStopIcon else OctoIcons.Play,
                 if (now.playWhenReady) "Stop" else "Play",
                 56.dp,
                 model::togglePlayPause,
+                calm = calm,
             )
             if (lineup.shows) {
-                TransportButton(OctoIcons.Next, "Next station", 44.dp, model::next, nudge = 8.dp, enabled = lineup.hasNext)
+                TransportButton(OctoIcons.Next, "Next station", 44.dp, model::next, nudge = 8.dp, enabled = lineup.hasNext, calm = calm)
             }
         } else {
-            TransportButton(OctoIcons.Previous, "Previous", 44.dp, model::previous, nudge = (-8).dp)
+            TransportButton(OctoIcons.Previous, "Previous", 44.dp, model::previous, nudge = (-8).dp, calm = calm)
             TransportButton(
                 if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play,
                 if (now.isPlaying) "Pause" else "Play",
                 56.dp,
                 model::togglePlayPause,
+                calm = calm,
             )
-            TransportButton(OctoIcons.Next, "Next", 44.dp, model::next, nudge = 8.dp)
+            TransportButton(OctoIcons.Next, "Next", 44.dp, model::next, nudge = 8.dp, calm = calm)
         }
     }
 }
@@ -1444,10 +1536,15 @@ private fun TransportButton(
     onClick: () -> Unit,
     nudge: Dp = 0.dp,
     enabled: Boolean = true,
+    calm: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pressed) 0.82f else 1f, spring(0.45f, 600f), label = "press")
+    val press by animateFloatAsState(
+        if (pressed && !calm) 0.82f else 1f,
+        if (calm) snap() else spring(0.45f, 600f),
+        label = "press",
+    )
     val shift = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     Box(
@@ -1456,7 +1553,7 @@ private fun TransportButton(
             .alpha(if (enabled) 1f else 0.3f)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button) {
                 onClick()
-                if (nudge != 0.dp) {
+                if (nudge != 0.dp && !calm) {
                     scope.launch {
                         shift.animateTo(1f, tween(90))
                         shift.animateTo(0f, spring(0.5f, 400f))
@@ -1469,8 +1566,12 @@ private fun TransportButton(
         AnimatedContent(
             targetState = icon,
             transitionSpec = {
-                (fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.6f)) togetherWith
-                    (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.6f))
+                if (calm) {
+                    fadeIn(snap()) togetherWith fadeOut(snap())
+                } else {
+                    (fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.6f)) togetherWith
+                        (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.6f))
+                }
             },
             label = "transport icon",
         ) { shown ->
